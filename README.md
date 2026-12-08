@@ -1,514 +1,389 @@
 # TeamPulse
 
-A real-time team collaboration app: teams create projects, every project has a Kanban board, and
-tasks move across five columns. Two people can have the same board open and see each other's
-changes without refreshing. A small AI service writes the daily standup and scores how urgent a
-task is.
+TeamPulse is a small team workspace where you create a team, add projects, and move work across a Kanban board. When two people have the same board open, a card move shows up on both screens without a refresh. A separate AI service also writes a short daily standup and gives a task a priority score with a reason.
 
-I built this as my main project while learning full-stack development. Tutorials usually
-stop at CRUD, so I wanted the parts they skip: authentication that survives a page reload, keeping
-several browsers in sync, splitting one product into separately deployable services, and running
-all of it on free tiers without a credit card.
+## Why I built this
 
-**Live links**
+I wanted to learn the parts most tutorials skip. My earlier practice projects stopped at basic CRUD, and I could not really explain what happened after a request left the browser. TeamPulse was my excuse to follow one drag from the board to Postgres and back out to another browser, and to finally use WebSockets, refresh tokens and a real deployment in something I could show people.
 
-- Frontend (Vercel): <https://team-pulse-lilac.vercel.app>
-- API (Render): <https://teampulse-api-ep2v.onrender.com/health>
-- AI service (Render): <https://teampulse-ai-trwr.onrender.com/health>
-- Repository: <https://github.com/laxtline/TeamPulse>
+## Live demo
 
----
+- App: <https://team-pulse-lilac.vercel.app>
+- API health: <https://teampulse-api-ep2v.onrender.com/health>
+- AI service health: <https://teampulse-ai-trwr.onrender.com/health>
+- Code: <https://github.com/laxtline/TeamPulse>
 
-## Table of contents
-
-1. [Tech stack](#tech-stack)
-2. [Key features](#key-features)
-3. [Folder structure](#folder-structure)
-4. [What each file does](#what-each-file-does)
-5. [How the board stays in sync](#how-the-board-stays-in-sync)
-6. [Setup and run](#setup-and-run)
-7. [Demo login](#demo-login)
-8. [Screenshots](#screenshots)
-9. [Deployment](#deployment)
-10. [What I learned](#what-i-learned)
-11. [Known limitations](#known-limitations)
-12. [Contact](#contact)
-
----
+The API runs on Render's free plan, so the first request after a quiet spell can take 30 to 60 seconds. If the login button seems stuck for a moment, give it a minute and try again. A GitHub Actions workflow pings the health endpoint every 10 minutes to keep it warm.
 
 ## Tech stack
 
-| Area | What I used | Why |
-|------|-------------|-----|
-| Frontend | Next.js 14 (App Router), React 18, TypeScript | File-based routing, server components, one deploy on Vercel, and types on every API payload |
-| Styling | Tailwind CSS | Dark mode is one class on `<html>`, and no separate CSS files to keep in sync |
-| Server state | TanStack Query | Caching, refetching and loading states instead of hand-written `useEffect` fetches |
-| Client state | Zustand | Two small stores (team data, UI state) without Redux boilerplate |
-| Drag and drop | dnd-kit | Accessible drag and drop with real keyboard support |
-| Charts | Recharts | Velocity and workload charts in very little code |
-| Auth (frontend) | NextAuth v5 (Auth.js) | Google and GitHub OAuth, with tokens in an encrypted session cookie |
-| Backend | FastAPI, SQLAlchemy 2.0 (async), asyncpg, Alembic | Async by default, automatic validation, and OpenAPI docs for free |
-| Database | PostgreSQL 16 on Neon | Relational data with real constraints; the free tier does not expire |
-| Cache and bus | Redis on Upstash | WebSocket fan-out between server instances, plus a sliding-window rate limiter |
-| AI | Groq API through a small FastAPI service | Fast inference on a free tier; the model name is an environment variable |
-| Realtime | WebSocket + Redis pub/sub | One socket per open board, so a change reaches every browser in the team |
-| Auth (backend) | JWT access + refresh tokens, bcrypt | Short-lived access tokens, rotating refresh tokens, hashed at rest |
-| Testing | Vitest + Testing Library, Playwright | Fast unit tests plus three real browser flows |
-| Containers | Docker, Docker Compose | The same image locally and on Render; one command starts everything |
-| Hosting | Vercel, Render, Neon, Upstash | The combination that works without a card on file |
+### Frontend
 
-Three deployable services (`frontend`, `backend`, `ai-service`) and two managed ones (Postgres,
-Redis). Nothing talks to the database except the backend, and nothing talks to Groq except the AI
-service, so each secret lives in exactly one place.
+- Next.js 14 with the App Router, React 18 and TypeScript
+- Tailwind CSS and lucide-react for the interface
+- TanStack Query for server state and caching
+- Zustand for small client state like the sidebar and toasts
+- dnd-kit sortable and droppable helpers on the board, with native drag events handling the drop
+- Recharts for the dashboard and analytics charts
+- React Hook Form with Zod for forms and validation
+- NextAuth v5 (Auth.js) for Credentials, Google and GitHub sessions
+- Axios for the API client
+- next-themes for light, dark and system themes
 
----
+### Backend
+
+- Python 3.11 and FastAPI with Uvicorn
+- SQLAlchemy 2.0 in async mode with asyncpg
+- Alembic for database migrations
+- Pydantic v2 for settings and request/response schemas
+- JWT access and refresh tokens with python-jose
+- bcrypt password hashing through passlib
+- Redis pub/sub for WebSocket fan-out and Redis-backed rate limiting
+- FastAPI WebSockets for live board and comment updates
+- httpx for calls to the AI service
+- python-slugify for team slugs
+
+### Database
+
+- PostgreSQL 16 for the main data
+- Redis 7 for pub/sub and rate limits
+- Neon and Upstash for the hosted versions
+
+### Deployment
+
+- Docker and Docker Compose for the local stack
+- Vercel for the frontend
+- Render free web services for the API and the AI service, both running Docker images
+- Neon free Postgres
+- Upstash free Redis
+- GitHub Actions for the keepalive ping
+
+### Other tools and libraries
+
+- Groq API for the AI calls, default model `openai/gpt-oss-120b`
+- Vitest and Testing Library for unit tests
+- Playwright for the three browser flows
+- ESLint and Prettier
+- Git and GitHub
 
 ## Key features
 
-- **Teams and roles** — create a team, invite somebody by email, change their role, remove them.
-  Roles live on the membership, so the same person can be owner in one team and member in another.
-- **Projects inside a team** — a name, a description and a short key prefix, with per-status task
-  counts on the cards.
-- **Kanban board with real ordering** — five columns (backlog, todo, in progress, review, done),
-  drag between columns, reorder inside a column, keyboard dragging included.
-- **Live updates** — a drag, a create, an update, a comment or a presence change is published to
-  every browser that has the board open.
-- **Task detail** — description, priority, assignee, story points, due date, threaded comments and
-  a full activity log ("Priya moved this from Todo to In Progress").
-- **AI standup and priority** — a daily standup summary from yesterday's activity, a 1–10 priority
-  score with reasoning and a suggested action, and a one-paragraph project summary.
-- **Analytics** — tasks completed per week and open tasks per member, plus the AI summary.
-- **Secure sessions** — bcrypt passwords, 15-minute access tokens, 7-day refresh tokens rotated on
-  every use and stored only as a SHA-256 hash. Nothing in `localStorage`.
-- **Three ways to log in** — email and password, Google, GitHub. All three end in the same local
-  token pair, so the rest of the app does not care which one was used.
-- **Settings that persist** — name, avatar, bio, theme and seven notification toggles, all stored on
-  the user row rather than in the browser.
-- **Free-tier survival** — retries for a cold API, an AI service with deterministic fallbacks, and a
-  scheduled ping so the free instance does not fall asleep before a demo.
+- Sign up or sign in with email and password. Google and GitHub sign-in are wired through NextAuth when those OAuth keys are set.
+- Teams with owner, admin and member roles. Add an existing user by email, change their role, or remove them.
+- Projects with a name, description and short key prefix. Edit a project, or delete it along with its tasks and comments.
+- Five-column Kanban board: backlog, todo, in progress, review and done. Add, edit, delete or drag a task between columns.
+- Real-time board sync. Creating, moving or deleting a task in one browser updates the other open board without a refresh. Task edits and comments also arrive live on the task page.
+- Task detail with description, status, priority, assignee, reporter, story points, due date, comments and an activity log.
+- AI standup summary built from recent activity, a 1 to 10 priority score with reasoning and a suggested action, and a one-paragraph project summary.
+- Project analytics calculated from the real tasks: status split, workload per member, story points delivered, in-flight count, overdue count and the AI summary.
+- Settings that save to the database: name, avatar URL, bio, password, notification preferences and theme.
+- Security basics: bcrypt hashes, short-lived access tokens, rotating refresh tokens stored as hashes, login rate limiting, CORS and security headers.
 
----
+Two honest notes. The two charts on the dashboard are still demo numbers, while the Analytics page inside a project is calculated from the real tasks. Notification preferences are saved to the database, but there is no email or push sender behind them yet.
 
 ## Folder structure
 
-```
-teampulse/
+```text
+TeamPulse/
+├── frontend/                        Next.js app
+│   ├── src/app/                     routes for auth, dashboard, teams, projects, tasks and settings
+│   │   ├── (auth)/                  login, register and forgot-password pages
+│   │   └── (dashboard)/             protected app pages with the shared sidebar layout
+│   ├── src/components/              ui, layout, kanban, tasks, teams, charts and ai components
+│   ├── src/hooks/                   websocket, auth, debounce and optimistic update hooks
+│   ├── src/lib/                     axios client, NextAuth config, helpers and validations
+│   ├── src/store/                   Zustand stores for UI state and team data
+│   ├── src/types/                   shared types and NextAuth type changes
+│   └── e2e/                         Playwright specs for auth, kanban and teams
 │
-├── frontend/                        Next.js 14 application
-│   ├── src/
-│   │   ├── app/                     routes (App Router)
-│   │   │   ├── (auth)/              login, register, forgot-password
-│   │   │   ├── (dashboard)/         every protected page
-│   │   │   │   ├── dashboard/       my tasks, my teams, standup card
-│   │   │   │   ├── teams/           team list, team detail, project pages
-│   │   │   │   ├── tasks/[taskId]/  task detail, comments, activity
-│   │   │   │   └── settings/        profile, password, notifications, theme
-│   │   │   ├── api/auth/            NextAuth catch-all route
-│   │   │   ├── layout.tsx           html, body, fonts, providers
-│   │   │   └── providers.tsx        session, theme and QueryClient
-│   │   ├── components/
-│   │   │   ├── ui/                  Button, Input, Modal, Card, Badge, Tabs, Toaster
-│   │   │   ├── layout/              Sidebar, Navbar, PageHeader, ThemeSync
-│   │   │   ├── kanban/              Board, Column, Card, TaskModal
-│   │   │   ├── tasks/               header, comments, activity, priority badge
-│   │   │   ├── teams/               team card, invite modal, member table
-│   │   │   ├── charts/              velocity and workload
-│   │   │   └── ai/                  standup card, priority indicator
-│   │   ├── hooks/                   useAuth, useWebSocket, useDebounce, useOptimisticUpdate
-│   │   ├── lib/                     axios client, NextAuth config, utils, validations
-│   │   ├── store/                   Zustand: team data, UI state
-│   │   └── types/                   shared types + NextAuth augmentation
-│   ├── e2e/                         Playwright: auth, kanban, teams
-│   ├── next.config.js               CSP, security headers, /api/backend rewrite
-│   └── package.json
-│
-├── backend/                         FastAPI application
-│   ├── app/
-│   │   ├── api/v1/                  auth, teams, projects, tasks, comments, ai,
-│   │   │                            notifications, websocket, diagnostics
-│   │   ├── core/                    config, database, security, redis, exceptions
-│   │   ├── dependencies/            current user, db session, pagination, rate limit
-│   │   ├── middleware/              request logging, security headers
-│   │   ├── models/                  SQLAlchemy tables (11 tables in total)
-│   │   ├── schemas/                 Pydantic request/response models
-│   │   ├── services/                business rules, one module per domain
-│   │   └── main.py                  app factory, lifespan, routers, health checks
-│   ├── alembic/                     4 migrations
-│   ├── scripts/seed.py              demo data
-│   ├── tests/                       pytest folders (scaffolded, empty for now)
-│   └── Dockerfile.prod
+├── backend/                         FastAPI API
+│   ├── app/api/v1/                  auth, teams, projects, tasks, comments, ai,
+│   │                                notifications, websocket and diagnostics routes
+│   ├── app/core/                    config, database, security, redis and exceptions
+│   ├── app/dependencies/            current user, db session, pagination and rate limit
+│   ├── app/middleware/              request logging and security headers
+│   ├── app/models/                  11 SQLAlchemy tables
+│   ├── app/schemas/                 Pydantic request and response models
+│   ├── app/services/                business rules, one module per domain
+│   ├── alembic/                     migrations
+│   └── scripts/seed.py              demo users, team, projects and tasks
 │
 ├── ai-service/                      small FastAPI service for Groq
-│   ├── main.py                      endpoints + deterministic fallbacks
-│   ├── groq_client.py               one thin async client
+│   ├── main.py                      endpoints and deterministic fallbacks
+│   ├── groq_client.py               the only file that talks to Groq
 │   ├── prompts.py                   system prompts
-│   └── schemas.py                   request/response models
+│   └── schemas.py                   request and response shapes
 │
-├── docs/                            guides as PDFs, plus the study documents
-├── .github/workflows/keepalive.yml  ping every 10 minutes so the free API stays awake
+├── docs/                            project documents and screenshots
+│   └── screenshots/                 the images used in this README
+├── .github/workflows/               keepalive ping for the free API
 ├── docker-compose.yml               local five-service stack
-├── docker-compose.test.yml          isolated stack for tests
 ├── docker-compose.prod.yml          production images
-├── .env.example                     every variable, with placeholder values
+├── docker-compose.test.yml          isolated test stack
+├── .env.example                     root variable template
 └── README.md
 ```
 
-**The backend is layered, and every request walks the same path**: middleware → router →
-dependency (who is calling?) → service (what are the rules?) → model (SQL) → schema (the JSON that
-leaves). Routers stay thin on purpose, which is why a route file is readable in one sitting and all
-the decisions live in `services/`.
+`node_modules/`, `.next/`, `__pycache__/`, `.venv/` and `.git/` are left out of the tree because they are generated or ignored.
 
-**The frontend follows the App Router rules**: `page.tsx` is a URL, `layout.tsx` wraps everything
-below it, `route.ts` is an API endpoint instead of a page, `(folder)` groups files without adding a
-URL segment, and `[param]` is a dynamic segment. Once those five rules are clear, the folder stops
-looking random.
+## How to run locally
 
----
+### Prerequisites
 
-## What each file does
+- Docker Desktop for the one-command path
+- Node.js 20 and Python 3.11 if you want to run the services without Docker
+- PostgreSQL 16 and Redis 7 if you run everything by hand
 
-The files below are the ones worth opening first. Line counts are from the real files.
-
-| File | Description |
-|------|-------------|
-| `backend/app/main.py` | Creates the FastAPI app: CORS, middleware, lifespan startup, routers and three health endpoints. 119 lines. |
-| `backend/app/core/config.py` | One `Settings` class that reads and validates every environment variable, cached once per process. 120 lines. |
-| `backend/app/core/database.py` | Builds the async engine, rewrites provider URLs for asyncpg, and adds missing columns at boot. 132 lines. |
-| `backend/app/core/security.py` | bcrypt hashing and JWTs, each token carrying a `type` claim so a refresh token cannot be used as an access token. 67 lines. |
-| `backend/app/dependencies/auth.py` | Answers "who is calling?" from either the httpOnly cookie or an `Authorization: Bearer` header. 87 lines. |
-| `backend/app/services/auth.py` | Register, verify password, issue and rotate tokens, store hashes, link OAuth accounts. 229 lines. |
-| `backend/app/services/task.py` | Task rules: create with `max(position) + 1`, move, assign, write activity, publish the event. 286 lines. |
-| `backend/app/services/websocket.py` | Connection registry, presence, the Redis `psubscribe` loop and `publish_event`. 154 lines. |
-| `backend/app/api/v1/auth.py` | The auth routes and the cookie helpers, including the per-email login rate limit. 240 lines. |
-| `backend/app/api/v1/tasks.py` | Task routes: list, create, get, update, move, assign, AI priority, delete. 317 lines. |
-| `backend/app/models/task.py` | `Task`, `TaskActivity`, `AIPriorityScore`. Status and priority are plain strings on purpose (a native enum broke task creation). 99 lines. |
-| `backend/scripts/seed.py` | Creates the four demo users, Acme Corp, three projects and 26 tasks. Safe to re-run. 218 lines. |
-| `frontend/src/lib/api.ts` | One axios instance: Bearer token, 401 refresh, `X-Skip-Auth-Refresh`, and every endpoint helper. 264 lines. |
-| `frontend/src/lib/auth.ts` | NextAuth config: credentials, Google, GitHub (with the issuer fix), callbacks and refresh dedupe. 327 lines. |
-| `frontend/src/hooks/useWebSocket.ts` | Socket lifecycle, event map, reconnect with backoff, ping and presence. 170 lines. |
-| `frontend/src/components/kanban/KanbanBoard.tsx` | Board state, drag handling, optimistic moves and the socket subscription. 144 lines. |
-| `frontend/src/components/kanban/TaskModal.tsx` | One form for create and edit, with one submit handler that decides which call to make. 252 lines. |
-| `frontend/src/app/(dashboard)/settings/page.tsx` | Four tabs, each a separate mutation, all written to the database. 629 lines. |
-| `frontend/src/app/(dashboard)/teams/[teamId]/projects/[projectId]/page.tsx` | The board page: resolves the project and tasks once, then hands them to the board. 128 lines. |
-| `ai-service/main.py` | The AI endpoints, each with a deterministic fallback so a Groq failure never reaches the UI. 255 lines. |
-| `ai-service/groq_client.py` | The only file that knows Groq exists; the model comes from `GROQ_MODEL`. 71 lines. |
-
-Rough sizes: about 4,300 lines of Python in `backend/app`, 7,600 lines of TypeScript in
-`frontend/src`, and 405 lines in the AI service. The root of the repository holds 162 tracked
-files in total.
-
----
-
-## How the board stays in sync
-
-The interesting part of the app is that a drag in one browser reaches every other browser without a
-refresh. It happens in six steps:
-
-1. dnd-kit reports the new status and the target index. `KanbanBoard` updates its local state
-   immediately, so the card follows the finger.
-2. It sends `PATCH /projects/{id}/tasks/{taskId}/move` with just `{ status, position }`.
-3. The service validates the change, sets `position` to `max + 1` when the column changed (or the
-   value the client computed when it did not), sets or clears `completed_at`, and writes an activity
-   row.
-4. It publishes `task:moved` to the Redis channel `team:<teamId>`.
-5. Every backend instance subscribed to `team:*` forwards the event to its own sockets, and
-   `useWebSocket` calls the matching callback.
-6. Other browsers apply the change and re-sort the column. The author's browser ignores its own
-   event, because it already applied the change locally.
-
-If the request fails, `useOptimisticUpdate` puts the card back and a toast explains why. The
-interface feels instant, and the database stays the source of truth.
-
-Two details that matter: positions are floats, so a new card is one `INSERT` with
-`max(position) + 1` and nothing has to be renumbered; and WebSocket rooms are keyed by team, so a
-user who belongs to two teams does not receive the other team's events.
-
-Authentication for the socket works like it does for REST: the token arrives as a query parameter,
-because a browser WebSocket cannot send custom headers on the handshake. The API verifies the JWT
-and checks team membership **before** accepting the socket, so an unauthorised client never learns
-whether the project exists.
-
----
-
-## Setup and run
-
-You need Docker Desktop, or Python 3.11+ and Node.js 18+ if you prefer to run the services directly.
-
-**Option 1 — the whole stack with Docker (recommended)**
+### 1. Clone the repo
 
 ```bash
 git clone https://github.com/laxtline/TeamPulse.git
-cd TeamPulse/teampulse
+cd TeamPulse
+```
+
+### 2. Create the environment file
+
+Windows:
+
+```powershell
+copy .env.example .env
+```
+
+macOS or Linux:
+
+```bash
 cp .env.example .env
-# edit .env: set SECRET_KEY and NEXTAUTH_SECRET (32+ chars each),
-# and GROQ_API_KEY if you want real AI answers instead of the fallbacks
+```
+
+Open `.env` and set these two values to anything random and at least 32 characters long:
+
+- `SECRET_KEY`
+- `NEXTAUTH_SECRET`
+
+A `GROQ_API_KEY` is optional. Without it the AI service returns its built-in fallback text instead of calling Groq.
+
+### 3. Start the stack
+
+```bash
 docker compose up --build
 ```
 
-| Service | Local URL |
-|---------|-----------|
-| Frontend | <http://localhost:3000> |
-| Backend API (Swagger) | <http://localhost:8000/docs> |
-| AI service (Swagger) | <http://localhost:8001/docs> |
-| PostgreSQL | `localhost:5432` |
-| Redis | `localhost:6379` |
+The first build takes a few minutes because it installs the Python and Node dependencies. This starts Postgres, Redis, the API, the AI service and the frontend.
 
-Then load the demo data once the containers are healthy:
+### 4. Load the demo data
+
+Run this once after the containers are healthy:
 
 ```bash
 docker compose run --rm --no-deps backend python scripts/seed.py
 ```
 
-The seed creates four users, the team Acme Corp, three projects and 26 tasks, and it checks what
-already exists first, so running it twice is harmless.
+The seed creates four users, the Acme Corp team, three projects and 26 tasks. It checks for existing rows first, so running it again is safe.
 
-**Option 2 — without Docker**
+### 5. Open it
+
+- App: <http://localhost:3000>
+- API docs: <http://localhost:8000/docs>
+- AI service docs: <http://localhost:8001/docs>
+- PostgreSQL: `localhost:5432`
+- Redis: `localhost:6379`
+
+Sign in with `arjun@teampulse.ac` and `Passcode@9938` to see the seeded board.
+
+### Running without Docker
+
+Start only the infrastructure:
 
 ```bash
-# terminal 1: just the infrastructure
 docker compose up postgres redis
+```
 
-# terminal 2: backend
+Then start the backend in one terminal:
+
+```bash
 cd backend
 python -m venv .venv
-.venv\Scripts\activate          # Windows
+.venv\Scripts\activate        # Windows
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
+```
 
-# terminal 3: frontend
+And the frontend in another:
+
+```bash
 cd frontend
 npm install
 npm run dev
 ```
 
-**Tests and checks**
+And the AI service in a third:
 
-| Command | What it runs | State |
-|---------|--------------|-------|
-| `cd frontend && npm test` | Vitest: `api.test.ts`, `utils.test.ts`, `Button.test.tsx`, `Card.test.tsx` | Passing |
-| `cd frontend && npm run test:e2e` | Playwright: `auth.spec.ts`, `kanban.spec.ts`, `teams.spec.ts` | Needs the app running |
-| `cd frontend && npm run type-check` | `tsc --noEmit` | Passing |
-| `cd frontend && npm run lint` | ESLint with the Next.js rules | Passing |
-| `cd backend && python -m py_compile app\main.py` | Syntax check | Passing |
-| `cd backend && pytest` | Backend tests | **Not written yet** — the folders exist, the tests do not |
+```bash
+cd ai-service
+python -m venv .venv
+.venv\Scripts\activate        # Windows
+pip install -r requirements.txt
+uvicorn main:app --reload --port 8001
+```
 
-I would rather write that down than pretend the suite is complete. Backend tests are the first item
-on the list below.
+For this path, create `backend/.env` from `backend/.env.example`, and a `frontend/.env.local` with `NEXTAUTH_SECRET`, `NEXTAUTH_URL=http://localhost:3000`, `NEXT_PUBLIC_API_URL=http://localhost:8000`, `NEXT_PUBLIC_WS_URL=ws://localhost:8000` and `BACKEND_INTERNAL_URL=http://localhost:8000`. The AI service reads `ai-service/.env`, and its `AI_SERVICE_URL` should point at `http://localhost:8001` when the backend runs outside Docker.
 
----
+### Tests and checks
 
-## Demo login
+```bash
+cd frontend
+npm test              # Vitest unit tests
+npm run type-check    # TypeScript
+npm run test:e2e      # Playwright, needs the app running
+```
 
-The live site is already seeded, so these work right now at
-<https://team-pulse-lilac.vercel.app>. The same accounts exist locally after you run the seed
-script.
+Backend tests are still on my to-do list. The frontend has four unit test files and three Playwright flows.
 
-| Role | Email | Password | What it can do |
-|------|-------|----------|----------------|
-| Platform admin | `admin@teampulse.ac` | `Passcode@9938` | Everything, including admin-only actions |
-| Team owner (Acme Corp) | `arjun@teampulse.ac` | `Passcode@9938` | Manage the team, its projects and members |
-| Team admin | `priya@teampulse.ac` | `Passcode@9938` | Invite and remove members, manage projects |
-| Team member | `rohan@teampulse.ac` | `Passcode@9938` | Work on tasks, comment, move cards |
+## Environment variables
 
-All four use the same password: `Passcode@9938`. It is a demo account on seeded data, not a real
-user, so please do not put anything private in it.
+The root `.env.example` is used by Docker Compose. The backend and AI service also have their own examples, which help when you run them directly. Never put real keys or passwords in a file that gets committed.
 
-To see the real-time part properly, open the same board in two browsers (or one normal window and
-one private window), log in as two different people, and drag a card in one. The other updates
-without a refresh, and the presence dot next to the avatar changes as the second person joins.
+### Docker Compose and local ports
 
-**OAuth login (optional)**
+| Variable | What it does | Example placeholder |
+| --- | --- | --- |
+| `POSTGRES_DB` | Database name used by the Postgres container | `YOUR_DB_NAME_HERE` |
+| `POSTGRES_USER` | Database user | `YOUR_DB_USER_HERE` |
+| `POSTGRES_PASSWORD` | Database password | `YOUR_DB_PASSWORD_HERE` |
+| `POSTGRES_PORT` | Host port for Postgres | `5432` |
+| `REDIS_PORT` | Host port for Redis | `6379` |
+| `BACKEND_PORT` | Host port for the API | `8000` |
+| `FRONTEND_PORT` | Host port for the Next.js app | `3000` |
+| `AI_SERVICE_PORT` | Host port for the AI service | `8001` |
 
-Google and GitHub login work on the live site. Locally they need your own OAuth apps, because the
-callback URLs point at `localhost:3000`:
+### Backend
 
-- Google: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
-- GitHub: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`
+| Variable | What it does | Example placeholder |
+| --- | --- | --- |
+| `DATABASE_URL` | Async SQLAlchemy connection string | `YOUR_DATABASE_URL_HERE` |
+| `REDIS_URL` | Redis connection string | `YOUR_REDIS_URL_HERE` |
+| `SECRET_KEY` | Signs access and refresh tokens | `YOUR_RANDOM_SECRET_HERE` |
+| `ALGORITHM` | JWT signing algorithm | `HS256` |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | How long an access token lives | `15` |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | How long a refresh token lives | `7` |
+| `FRONTEND_URL` | Frontend origin used for CORS | `http://localhost:3000` |
+| `CORS_ORIGINS` | Extra allowed origins, as a JSON array or comma list | `["http://localhost:3000"]` |
+| `CORS_ALLOW_CREDENTIALS` | Whether cookies are allowed across origins | `true` |
+| `CORS_ALLOW_METHODS` | HTTP methods the API accepts | `GET,POST,PATCH,DELETE` |
+| `CORS_ALLOW_HEADERS` | Request headers the API accepts | `*` |
+| `AI_SERVICE_URL` | Where the backend finds the AI service | `http://ai-service:8000` |
+| `ENVIRONMENT` | `development` or `production`; production turns off the docs pages | `development` |
+| `DEBUG` | Optional override for debug mode | `false` |
+| `DB_POOL_SIZE` | SQLAlchemy connection pool size | `5` |
+| `DB_MAX_OVERFLOW` | Extra connections allowed above the pool size | `5` |
+| `SENTRY_DSN` | Reserved for error reporting; there is no Sentry hook in the code yet | `YOUR_SENTRY_DSN_HERE` |
 
-Google is in Testing mode, so add your Gmail under **OAuth consent screen → Test users**. GitHub
-allows one callback URL per app, so create a second app for localhost instead of editing the
-production one. The backend never sees either secret: only NextAuth talks to the provider, and it
-sends the verified profile to `/api/v1/auth/oauth/{provider}`.
+### OAuth
 
----
+| Variable | What it does | Example placeholder |
+| --- | --- | --- |
+| `GOOGLE_CLIENT_ID` | Google OAuth app client id | `YOUR_GOOGLE_CLIENT_ID_HERE` |
+| `GOOGLE_CLIENT_SECRET` | Google OAuth app client secret | `YOUR_GOOGLE_CLIENT_SECRET_HERE` |
+| `GITHUB_CLIENT_ID` | GitHub OAuth app client id | `YOUR_GITHUB_CLIENT_ID_HERE` |
+| `GITHUB_CLIENT_SECRET` | GitHub OAuth app client secret | `YOUR_GITHUB_CLIENT_SECRET_HERE` |
+
+The frontend reads the same OAuth keys for NextAuth, and the backend reads them for the OAuth handshake.
+
+### Frontend
+
+| Variable | What it does | Example placeholder |
+| --- | --- | --- |
+| `NEXTAUTH_SECRET` | Encrypts the NextAuth session cookie | `YOUR_RANDOM_SECRET_HERE` |
+| `NEXTAUTH_URL` | Public URL of the frontend | `http://localhost:3000` |
+| `NEXT_PUBLIC_API_URL` | API base URL used in the browser | `http://localhost:8000` |
+| `NEXT_PUBLIC_WS_URL` | WebSocket base URL used in the browser | `ws://localhost:8000` |
+| `BACKEND_INTERNAL_URL` | API URL used by NextAuth on the server | `http://backend:8000` |
+
+### AI service
+
+| Variable | What it does | Example placeholder |
+| --- | --- | --- |
+| `GROQ_API_KEY` | Key for the Groq API | `YOUR_GROQ_API_KEY_HERE` |
+| `GROQ_MODEL` | Groq model name | `openai/gpt-oss-120b` |
+| `GROQ_BASE_URL` | Groq API base URL | `https://api.groq.com/openai/v1` |
+| `PORT` | Port the AI service listens on | `8000` |
+
+`SECRET_KEY` and `NEXTAUTH_SECRET` should be different values in production. Both should be random and at least 32 characters.
+
+## Demo login credentials
+
+The live site is already seeded, so these work now at <https://team-pulse-lilac.vercel.app>. The same accounts exist locally after you run the seed script.
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Demo admin | `admin@teampulse.ac` | `Passcode@9938` |
+| Team owner (Acme Corp) | `arjun@teampulse.ac` | `Passcode@9938` |
+| Team admin | `priya@teampulse.ac` | `Passcode@9938` |
+| Team member | `rohan@teampulse.ac` | `Passcode@9938` |
+
+These are DEMO ONLY accounts on seeded data, not real people. Please do not put anything private in them.
+
+To see the real-time part, open the Website Redesign board in two browsers or one normal window and one private window, sign in as two different users, and drag a card in one. The other board should move the same card without a reload.
 
 ## Screenshots
 
-I have not checked screenshots into the repository, because they go stale after every design change
-and this is a small project. The live site is the honest version of a screenshot:
+These are from the live demo, signed in as the seeded Arjun account.
 
-| What to look at | Where |
-|-----------------|-------|
-| Login, including both OAuth buttons | <https://team-pulse-lilac.vercel.app/login> |
-| Dashboard with my tasks and the AI standup card | <https://team-pulse-lilac.vercel.app/dashboard> |
-| Kanban board with drag and drop | Teams → Acme Corp → Website Redesign |
-| Task detail with comments and activity | Click any card |
-| Analytics | Project → Analytics |
-| Settings and dark mode | Settings, then the theme toggle in the navbar |
+### Login
 
-If you want images in the README, put them in `docs/screenshots/` and replace this table with
-`![Dashboard](docs/screenshots/dashboard.png)` style links. That folder is intentionally empty right
-now, so there are no broken image links on GitHub.
+![Login page](docs/screenshots/login.png)
 
----
+Email and password, with the Google and GitHub buttons below.
 
-## Deployment
+### Dashboard
 
-The app runs on four free services. No credit card, and every piece has a documented free limit.
+![Dashboard with the standup summary](docs/screenshots/dashboard.png)
 
-```
-Browser
-   │
-   ├──▶ Vercel (Next.js frontend, Hobby)  ──HTTPS + Bearer token──▶  Render (FastAPI API, Docker)
-   │                                                                      │        │
-   │                                                                      │        └──HTTPS──▶ Render (AI service) ──▶ Groq
-   │                                                                      │
-   └──▶ wss:// ───────────────────────────────────────────────────────▶  │
-                                                                          ├──▶ Neon (PostgreSQL 16)
-                                                                          └──▶ Upstash (Redis)
-```
+The standup card is showing the summary the AI service returned for the seeded activity.
 
-| Piece | Host and plan | Notes |
-|-------|---------------|-------|
-| Frontend | Vercel Hobby | Builds on every push to `master`; `NEXT_PUBLIC_*` values are baked in at build time |
-| API | Render Free, Docker | Root directory `backend`, Dockerfile `./Dockerfile.prod`, health check `/health`, auto-deploy **off** |
-| AI service | Render Free, Docker | Root directory `ai-service`; separate service so a Groq problem cannot take the API down |
-| Database | Neon Free | Postgres 16, direct (non-pooler) connection string |
-| Redis | Upstash Free | `rediss://` URL, used for pub/sub and rate limiting |
+### Team overview
 
-**Backend environment variables (Render → teampulse-api)**
+![Acme Corp team overview](docs/screenshots/team-overview.png)
 
-| Variable | Value |
-|----------|-------|
-| `DATABASE_URL` | the Neon direct URL, including `?sslmode=require` |
-| `REDIS_URL` | the Upstash `rediss://` URL |
-| `SECRET_KEY` | 64 random hex characters |
-| `ENVIRONMENT` | `production` |
-| `DEBUG` | `false` |
-| `FRONTEND_URL` | `https://team-pulse-lilac.vercel.app` |
-| `CORS_ORIGINS` | `["https://team-pulse-lilac.vercel.app"]` |
-| `AI_SERVICE_URL` | the AI service URL, public or private |
+Project and member counts, recent projects, and who has which role.
 
-**Frontend environment variables (Vercel)**
+### Kanban board
 
-| Variable | Value |
-|----------|-------|
-| `NEXT_PUBLIC_API_URL` | `https://teampulse-api-ep2v.onrender.com` |
-| `NEXT_PUBLIC_WS_URL` | `wss://teampulse-api-ep2v.onrender.com` |
-| `BACKEND_INTERNAL_URL` | `https://teampulse-api-ep2v.onrender.com` |
-| `NEXTAUTH_URL` | `https://team-pulse-lilac.vercel.app` |
-| `NEXTAUTH_SECRET` | 64 hex chars, different from `SECRET_KEY` |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | from Google Cloud |
-| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | from the GitHub OAuth app |
+![Website Redesign kanban board](docs/screenshots/kanban-board.png)
 
-**AI service environment variables (Render → teampulse-ai)**
+All five columns, with the task cards showing priority, story points and an overdue marker.
 
-| Variable | Value |
-|----------|-------|
-| `GROQ_API_KEY` | a free key from <https://console.groq.com> |
-| `GROQ_MODEL` | optional; defaults to `openai/gpt-oss-120b` |
+### Task detail
 
-**OAuth callback URLs**
+![Task detail page](docs/screenshots/task-detail.png)
 
-| Provider | Callback |
-|----------|----------|
-| Google | `https://team-pulse-lilac.vercel.app/api/auth/callback/google` |
-| GitHub | `https://team-pulse-lilac.vercel.app/api/auth/callback/github` |
+Description, comments, the activity log and the details panel for one task.
 
-**Seeding production.** The free Render instance has no shell, so the seed runs from a laptop
-against Neon:
+### Project analytics
 
-```powershell
-docker compose build backend
-docker compose run --rm --no-deps -e "DATABASE_URL=<neon-url>" `
-  backend python scripts/seed.py
-```
+![Project analytics page](docs/screenshots/analytics.png)
 
-That backtick is PowerShell's line continuation. In bash it is a backslash.
+Status split and workload per member, calculated from the real tasks, plus the AI summary.
 
-**Cold starts, and the ping that prevents them.** Render stops a free web service after 15 minutes
-without traffic, and waking it takes 30–60 seconds. Three things deal with that: the NextAuth
-callbacks retry once with a 25-second timeout, the AI service answers from a deterministic fallback
-if Groq is slow, and `.github/workflows/keepalive.yml` pings `/health` every 10 minutes. Render
-gives 750 instance hours per workspace per month, and one always-on service uses about 730, so the
-ping is enabled only for the API, not the AI service.
+### Settings
 
-**What to redeploy after a change**
+![Settings page](docs/screenshots/settings.png)
 
-| You changed | What to do |
-|-------------|------------|
-| Frontend code | `git push` — Vercel builds automatically |
-| Backend code | `git push`, then Render → teampulse-api → Manual Deploy |
-| A Render variable | Edit it, then Manual Deploy (variables are not hot-reloaded) |
-| A Vercel variable | Edit it, then Deployments → Redeploy (they are baked in at build time) |
-| The AI service | Same as the backend, on teampulse-ai |
-
-**Checking it after a deploy, in this order:** `/health` (process is alive) → `/health/ready`
-(Postgres and Redis are reachable) → `/docs` returns 404 (correct, because `DEBUG=false`) → log in
-with a demo account → open a board and drag a card → reload and confirm the move persisted → open
-DevTools → Network → WS and look for `101 Switching Protocols`.
-
-The full runbook, with every click, every real error and the twenty fixes made during deployment,
-is in **`docs/deployment-steps.pdf`** (14 pages).
-
----
+Profile, security, notifications and appearance tabs.
 
 ## What I learned
 
-- **A column that does not exist is a bug waiting to happen.** Task creation returned 503 because
-  the model declared a native Postgres enum while the table had a `VARCHAR`. The fix was to store
-  status as a plain string and keep the enum in Python — and to read the server log instead of
-  guessing from the HTTP code.
-- **`create_all()` never alters an existing table.** Adding `bio` and `theme` broke every request on
-  the deployed database while local development was fine. Now `database.py` applies the two additive
-  columns at boot, because the free instance has no shell to run Alembic in.
-- **Cookies do not cross sites.** A cookie set by `onrender.com` is not sent to `vercel.app`, so
-  OAuth logins looked successful and then had no session. Supporting `Authorization: Bearer` as a
-  second path, in the same dependency, fixed it without touching a single route.
-- **Refresh rotation needs a queue.** The backend revokes a refresh token as soon as it issues a new
-  one, so two tabs refreshing at the same moment signed the user out. One shared refresh promise in
-  `lib/api.ts` and a `refreshesInFlight` map in `lib/auth.ts` fixed it.
-- **Free tiers have behaviour you have to design around.** Cold starts, PgBouncer and cached
-  prepared statements, idle Redis subscriptions dropping, and rate limiting keyed per IP behind a
-  proxy that makes every visitor the same IP. None of that appears in a tutorial.
-- **Optimistic UI is a promise, not a trick.** The card moves first and the server confirms; if it
-  fails, the change has to be rolled back visibly, otherwise the user believes something was saved
-  when it was not.
-
----
-
-## Known limitations
-
-- **No backend tests yet.** The pytest folders are scaffolded and empty. Frontend coverage is four
-  unit test files and three Playwright flows, not a full suite.
-- **Password reset is a stub.** `/auth/forgot-password` and `/auth/reset-password` return success
-  without sending an email. There is no email provider wired up.
-- **Invitations are direct.** A member is added by email immediately; there is no accept or decline
-  step and no invitation token.
-- **No pagination.** Task and comment lists return everything. Fine at 26 seeded tasks, not fine at
-  26,000.
-- **No file attachments.** Avatars are URLs, not uploads, so there is no upload path to secure.
-- **Search is a title filter**, not Postgres full-text search.
-- **Logs only, no metrics.** No Sentry, no tracing, no alerting.
-- **Two temporary debug endpoints are still in the repository**
-  (`backend/app/api/v1/diagnostics.py` and `frontend/src/app/api/debug/`). They are harmless, and
-  they are first on the list to delete.
-- **The free API sleeps.** A demo after a quiet hour starts with a 30–60 second wait, which is the
-  host, not the code.
-
-None of these are hidden. A short honest list is worth more than a claim that everything is
-finished, and it is also the roadmap: backend tests, real email, invitation tokens, pagination.
-
----
+The biggest lesson was that real-time is not just `new WebSocket()` in the browser. The API can run more than one worker, so a card move has to go through Redis pub/sub before it reaches sockets connected to a different worker. I also hit a refresh token race: two tabs refreshing at the same moment rotated the token under each other and signed me out, so both the frontend and NextAuth now share one in-flight refresh request. Async SQLAlchemy taught me that `create_all()` does not alter an existing table; I added Alembic migrations after a missing column broke the deployed dashboard while local development still worked. Free hosting taught me to design for cold starts and to keep the API awake with a scheduled ping. The last lesson was that ownership checks matter more than pretty UI: the API checks team and project membership on the routes that touch them, because hiding a button in React is not security.
 
 ## Contact
 
-- **Email:** suryakant321pradhan@gmail.com
-- **Location:** Bhubaneswar, Odisha, India
-- **GitHub:** [laxtline](https://github.com/laxtline)
-- **LinkedIn:** [Suryakanta Pradhan](https://www.linkedin.com/in/suryakanta-pradhan-b4179b27a/)
-- **Instagram:** [@surya.pradhan\_](https://www.instagram.com/surya.pradhan_/)
+- Email: [suryakant321pradhan@gmail.com](mailto:suryakant321pradhan@gmail.com)
+- GitHub: [laxtline](https://github.com/laxtline)
+- LinkedIn: [Suryakanta Pradhan](https://www.linkedin.com/in/suryakanta-pradhan-b4179b27a/)
+- Location: Bhubaneswar, Odisha, India
+
+I am looking for a fresher role in backend or full-stack development, so feedback on the code or the deployment is always welcome.
 
 ---
 
-© 2025–2026 Suryakanta Pradhan. Built for learning and a placement portfolio.
+Built by Suryakanta Pradhan, 2025 to 2026.
