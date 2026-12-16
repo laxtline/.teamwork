@@ -23,8 +23,8 @@ class CommentService:
         if not task:
             raise NotFoundError("Task", task_id)
 
-        if not await self._is_project_member(task.project_id, user_id):
-            raise ForbiddenError("Not a project member")
+        if not await self._is_project_member(task.project_id, user_id, write=True):
+            raise ForbiddenError("Writing comments requires a team member role")
 
         comment = Comment(task_id=task_id, user_id=user_id, content=data.content)
         self.db.add(comment)
@@ -61,14 +61,17 @@ class CommentService:
         result = await self.db.execute(query)
         return list(result.scalars().all())
 
-    async def update_comment(self, comment_id: uuid.UUID, user_id: uuid.UUID, data: CommentUpdate) -> Comment:
+    async def update_comment(self, task_id: uuid.UUID, comment_id: uuid.UUID, user_id: uuid.UUID, data: CommentUpdate) -> Comment:
         result = await self.db.execute(
-            select(Comment).where(Comment.id == comment_id).options(joinedload(Comment.user))
+            select(Comment).where(Comment.id == comment_id, Comment.task_id == task_id).options(joinedload(Comment.user))
         )
         comment = result.scalar_one_or_none()
         if not comment:
             raise NotFoundError("Comment", comment_id)
 
+        task = await self.db.get(Task, task_id)
+        if not await self._is_project_member(task.project_id, user_id, write=True):
+            raise ForbiddenError("Writing comments requires a team member role")
         if comment.user_id != user_id:
             raise ForbiddenError("Can only edit your own comments")
 
@@ -88,15 +91,15 @@ class CommentService:
         await self.db.refresh(comment)
         return comment
 
-    async def delete_comment(self, comment_id: uuid.UUID, user_id: uuid.UUID, user_role: str) -> bool:
+    async def delete_comment(self, task_id: uuid.UUID, comment_id: uuid.UUID, user_id: uuid.UUID, user_role: str) -> bool:
         result = await self.db.execute(
-            select(Comment).where(Comment.id == comment_id).options(joinedload(Comment.user))
+            select(Comment).where(Comment.id == comment_id, Comment.task_id == task_id).options(joinedload(Comment.user))
         )
         comment = result.scalar_one_or_none()
         if not comment:
             raise NotFoundError("Comment", comment_id)
 
-        if comment.user_id != user_id and user_role not in ("owner", "admin"):
+        if user_role == "viewer" or (comment.user_id != user_id and user_role not in ("owner", "admin")):
             raise ForbiddenError("Can only delete your own comments")
 
         await self.activity_service.log(
@@ -110,7 +113,7 @@ class CommentService:
         await self.db.commit()
         return True
 
-    async def _is_project_member(self, project_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+    async def _is_project_member(self, project_id: uuid.UUID, user_id: uuid.UUID, *, write: bool = False) -> bool:
         from app.models.project import Project
         from app.models.team import TeamMember
         result = await self.db.execute(
@@ -118,4 +121,5 @@ class CommentService:
             .join(Project, Project.team_id == TeamMember.team_id)
             .where(Project.id == project_id, TeamMember.user_id == user_id)
         )
-        return result.scalar_one_or_none() is not None
+        member = result.scalar_one_or_none()
+        return member is not None and (not write or member.role in ('owner', 'admin', 'member'))

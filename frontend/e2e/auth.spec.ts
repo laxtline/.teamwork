@@ -1,33 +1,26 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, login } from './fixtures'
 
-test.describe('Authentication', () => {
-  test.beforeEach(async ({ page }) => {
-    await page.goto('/login')
-  })
+test('shows login and registration and retires debug pages', async ({ page, request }) => {
+  await page.goto('/login')
+  await expect(page.getByText('Welcome back')).toBeVisible()
+  await expect(page.getByLabel('Email')).toBeVisible()
+  await expect(page.getByLabel('Password', { exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Forgot password?' })).toHaveCount(0)
+  expect((await request.get('/api/debug')).status()).toBe(404)
+  expect((await request.get('/api/debug/oauth')).status()).toBe(404)
+  await page.getByRole('link', { name: 'Sign up' }).click()
+  await expect(page).toHaveURL(/\/register$/)
+})
 
-  test('should display login form', async ({ page }) => {
-    await expect(page.locator('h1:has-text("Welcome back")')).toBeVisible()
-    await expect(page.locator('input[type="email"]')).toBeVisible()
-    await expect(page.locator('input[type="password"]')).toBeVisible()
-    await expect(page.locator('button:has-text("Sign in")')).toBeVisible()
-  })
-
-  test('should show error for invalid credentials', async ({ page }) => {
-    await page.fill('input[type="email"]', 'invalid@example.com')
-    await page.fill('input[type="password"]', 'wrongpassword')
-    await page.click('button:has-text("Sign in")')
-    await expect(page.locator('text=Invalid email or password')).toBeVisible()
-  })
-
-  test('should login with demo credentials', async ({ page }) => {
-    await page.fill('input[type="email"]', 'arjun@teampulse.ac')
-    await page.fill('input[type="password"]', 'Passcode@9938')
-    await page.click('button:has-text("Sign in")')
-    await expect(page).toHaveURL(/\/dashboard/)
-  })
-
-  test('should navigate to register page', async ({ page }) => {
-    await page.click('a:has-text("Sign up")')
-    await expect(page).toHaveURL(/\/register/)
-  })
+test('rejects a wrong password and signs in a disposable account', async ({ page, account }) => {
+  await page.goto('/login')
+  await page.getByLabel('Email').fill(account.email)
+  await page.getByLabel('Password', { exact: true }).fill('wrong-password')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page.getByText('Invalid email or password')).toBeVisible()
+  await login(page, account)
+  await expect(page.getByRole('heading', { name: 'My Tasks' })).toBeVisible()
+  await page.getByRole('button', { name: 'Account menu' }).click()
+  await page.getByRole('menuitem', { name: 'Log out' }).click()
+  await expect(page).toHaveURL(/\/login$/)
 })

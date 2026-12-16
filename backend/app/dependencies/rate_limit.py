@@ -38,9 +38,7 @@ async def rate_limit_dependency(
     key: str | None = None,
 ):
     client_ip = request.client.host if request.client else "unknown"
-    # Most limits are per caller address, but login is keyed per account instead:
-    # inside Docker every browser reaches the API from the same gateway address,
-    # so an IP key would lock out the whole team after a few sign-ins.
+    # Use the email for login limits because requests through Docker can share an IP.
     key = key or f"{key_prefix}:{client_ip}"
 
     redis = await get_redis()

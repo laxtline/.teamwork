@@ -1,16 +1,16 @@
 # TeamPulse Backend
 
-FastAPI backend for TeamPulse - Real-time team collaboration platform with AI insights.
+FastAPI backend for the TeamPulse project workspace.
 
 ## Tech Stack
 
-- **Framework**: FastAPI (Python 3.11+)
+- **Framework**: FastAPI (Python 3.12)
 - **Database**: PostgreSQL with SQLAlchemy 2.0 (async)
 - **Migrations**: Alembic
 - **Cache/PubSub**: Redis
 - **Auth**: JWT (httpOnly cookies) + OAuth2 (Google, GitHub)
 - **Real-time**: WebSockets + Redis pub/sub
-- **AI**: Groq Llama 3.3 70B (separate microservice)
+- **AI**: Optional Groq summaries through the AI service
 - **Testing**: pytest + TestClient
 - **Linting**: Ruff + MyPy
 
@@ -21,13 +21,13 @@ FastAPI backend for TeamPulse - Real-time team collaboration platform with AI in
 pip install -r requirements-dev.txt
 
 # Set up environment
-cp .env.example .env.local
-# Edit .env.local with your values
+cp .env.example .env
+# Edit .env with fresh local settings
 
 # Run migrations
 alembic upgrade head
 
-# Seed demo data
+# Optional for a disposable local database
 python scripts/seed.py
 
 # Start development server
@@ -77,25 +77,26 @@ backend/
 ### Projects
 - `POST /api/v1/teams/{team_id}/projects` - Create project
 - `GET /api/v1/teams/{team_id}/projects` - List projects
-- `GET /api/v1/projects/{project_id}` - Get project details
-- `PATCH /api/v1/projects/{project_id}` - Update project
-- `DELETE /api/v1/projects/{project_id}` - Archive project
+- `GET /api/v1/teams/{team_id}/projects/{project_id}` - Get project details
+- `PATCH /api/v1/teams/{team_id}/projects/{project_id}` - Update project
+- `DELETE /api/v1/teams/{team_id}/projects/{project_id}` - Delete project
 
 ### Tasks
+- `GET /api/v1/tasks/mine` - Counts and ten open tasks assigned to the caller
 - `POST /api/v1/projects/{project_id}/tasks` - Create task
-- `GET /api/v1/projects/{project_id}/tasks` - List tasks (with filters)
+- `GET /api/v1/teams/{team_id}/projects/{project_id}/tasks` - List tasks (with filters)
 - `GET /api/v1/tasks/{task_id}` - Get task details
-- `PATCH /api/v1/tasks/{task_id}` - Update task
-- `PATCH /api/v1/tasks/{task_id}/move` - Move task (status + position)
-- `PATCH /api/v1/tasks/{task_id}/assign` - Assign task
-- `POST /api/v1/tasks/{task_id}/priority` - Get AI priority score
-- `DELETE /api/v1/tasks/{task_id}` - Delete task
+- `PATCH /api/v1/projects/{project_id}/tasks/{task_id}` - Update task
+- `PATCH /api/v1/projects/{project_id}/tasks/{task_id}/move` - Move task (status + position)
+- `PATCH /api/v1/projects/{project_id}/tasks/{task_id}/assign` - Assign task
+- `POST /api/v1/projects/{project_id}/tasks/{task_id}/priority` - Get AI priority score
+- `DELETE /api/v1/projects/{project_id}/tasks/{task_id}` - Delete task
 
 ### Comments
-- `POST /api/v1/tasks/{task_id}/comments` - Add comment
+- `POST /api/v1/projects/{project_id}/tasks/{task_id}/comments` - Add comment
 - `GET /api/v1/tasks/{task_id}/comments` - List comments
-- `PATCH /api/v1/comments/{comment_id}` - Edit comment
-- `DELETE /api/v1/comments/{comment_id}` - Delete comment
+- `PATCH /api/v1/tasks/{task_id}/comments/{comment_id}` - Edit comment
+- `DELETE /api/v1/tasks/{task_id}/comments/{comment_id}` - Delete comment
 
 ### AI
 - `POST /api/v1/ai/standup-summary` - Generate standup summary
@@ -103,21 +104,16 @@ backend/
 - `GET /api/v1/ai/insights/{project_id}` - Project AI insights
 
 ### WebSocket
-- `WS /api/v1/ws/{team_id}?token=<access_token>` - Real-time updates
+
+Connect to `/api/v1/ws/{team_id}` or `/api/v1/ws/projects/{project_id}` from an allowed frontend origin. Offer `teampulse` and `bearer.<access_token>` as subprotocols. The API selects `teampulse`. It rechecks the access token and membership before delivering each team event and during idle connections.
 
 ## Environment Variables
 
-See `.env.example` for all required variables.
+See the [root setup guide](../README.md#environment-settings) for settings shared with the frontend and AI service.
 
 ## Testing
 
-```bash
-# Run all tests
-pytest
-
-# Run with coverage
-pytest --cov=app --cov-report=term-missing
-```
+Run `docker compose -f docker-compose.test.yml up -d postgres redis` from the repository root. Set `TEST_DATABASE_URL` for the local `teampulse_test` database and `TEST_REDIS_URL` for isolated local Redis. From `backend/`, run `python -m pytest -q`. The fixture runs Alembic and verifies database and Redis readiness.
 
 ## Linting & Type Checking
 

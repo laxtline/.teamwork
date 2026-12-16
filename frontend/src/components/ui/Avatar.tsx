@@ -28,8 +28,7 @@ const pixelSizes = {
   xl: 64,
 }
 
-// Same person always gets the same colour, which makes member lists easier to
-// scan than every avatar being the same blue.
+// Give each person the same fallback colour across renders.
 const initialColors = [
   'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300',
   'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300',
@@ -41,8 +40,7 @@ const initialColors = [
 
 function getGravatarUrl(email: string, size: number): string {
   const hash = md5(email.trim().toLowerCase())
-  // d=404 means "return 404 instead of the default icon", so we can fall back
-  // to initials when the address has no Gravatar.
+  // Ask Gravatar to return a 404 for missing photos so we can show initials.
   return `https://www.gravatar.com/avatar/${hash}?d=404&s=${size}`
 }
 
@@ -69,8 +67,6 @@ export function Avatar({
   const fallback = name ? getInitials(name) : '?'
   const [failedSources, setFailedSources] = useState<string[]>([])
 
-  // Priority: explicit URL → Gravatar → initials. If the URL 404s we move on
-  // to the next candidate instead of showing a broken image.
   const sources = useMemo(() => {
     const candidates: string[] = []
     if (src && src.trim()) candidates.push(src.trim())

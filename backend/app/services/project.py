@@ -17,7 +17,7 @@ class ProjectService:
         self.db = db
 
     async def create_project(self, team_id: uuid.UUID, user_id: uuid.UUID, data: ProjectCreate) -> Project:
-        if not await self._is_team_member(team_id, user_id):
+        if not await self._can_manage_project(team_id, user_id):
             raise ForbiddenError("Not a team member")
 
         project = Project(
@@ -77,9 +77,9 @@ class ProjectService:
         project.task_count = sum(project.task_counts.values())
         return project
 
-    async def update_project(self, project_id: uuid.UUID, user_id: uuid.UUID, data: ProjectUpdate) -> Project:
+    async def update_project(self, project_id: uuid.UUID, user_id: uuid.UUID, data: ProjectUpdate, *, team_id: uuid.UUID) -> Project:
         project = await self.get_project(project_id, user_id)
-        if not project:
+        if not project or project.team_id != team_id:
             raise NotFoundError("Project", project_id)
 
         if not await self._can_manage_project(project.team_id, user_id):
@@ -103,18 +103,13 @@ class ProjectService:
         if not await self._can_manage_project(project.team_id, user_id):
             raise ForbiddenError("Not authorized to delete project")
 
-        # Delete children explicitly instead of relying on ORM cascade. Cascade
-        # deletion makes SQLAlchemy load every task and its relations first,
-        # which is slow on big boards and fails outright if any of those tables
-        # is missing or shaped differently in an older database.
+        # Delete related rows directly so the board doesn't have to be loaded into memory.
         task_ids = select(Task.id).where(Task.project_id == project_id)
         await self.db.execute(delete(AIPriorityScore).where(AIPriorityScore.task_id.in_(task_ids)))
         await self.db.execute(delete(TaskActivity).where(TaskActivity.task_id.in_(task_ids)))
         await self.db.execute(delete(Comment).where(Comment.task_id.in_(task_ids)))
 
-        # "activities" is the pre-refactor table. It may still exist with rows
-        # from older deployments; a savepoint keeps its absence from aborting
-        # the whole delete.
+        # Use a savepoint so a missing legacy activities table doesn't undo the other deletes.
         try:
             async with self.db.begin_nested():
                 await self.db.execute(

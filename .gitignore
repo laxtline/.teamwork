@@ -5,13 +5,14 @@ __pycache__/
 .venv/
 venv/
 .env
-.env.local
-.env.production
+.env.*
+!.env.example
 
-# Build outputs
+# Generated files
 dist/
 build/
 .next/
+next-env.d.ts
 out/
 coverage/
 *.tsbuildinfo
@@ -41,10 +42,12 @@ Thumbs.db
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+playwright-report/
+test-results/
 
 # Docker
 docker-compose.override.yml
 
-# Misc
+# Local keys and Vercel files
 *.pem
 .vercel

@@ -16,8 +16,7 @@ class LoginRequest(BaseModel):
 
 
 class UpdateProfileRequest(BaseModel):
-    # Optional so the appearance tab can save just the theme without resending
-    # the whole profile.
+    # The appearance tab can save just the theme.
     full_name: Optional[str] = Field(default=None, min_length=1, max_length=255)
     avatar_url: Optional[str] = None
     bio: Optional[str] = Field(default=None, max_length=1000)

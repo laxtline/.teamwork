@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -18,16 +18,15 @@ import { apiErrorMessage } from '@/lib/utils'
 const taskSchema = z.object({
   title: z.string().min(1, 'Title is required').max(500),
   description: z.string().max(5000).optional(),
-  status: z.enum(['backlog', 'todo', 'in_progress', 'review', 'done']).default('backlog'),
-  priority: z.enum(['low', 'medium', 'high', 'urgent']).default('medium'),
+  status: z.enum(['backlog', 'todo', 'in_progress', 'review', 'done']),
+  priority: z.enum(['low', 'medium', 'high', 'urgent']),
   assignee_id: z.string().uuid().optional().nullable(),
   story_points: z.number().min(0).max(100).optional().nullable(),
-  due_date: z.string().datetime().optional().nullable(),
+  due_date: z.string().datetime({ offset: true }).optional().nullable(),
 })
 
 type TaskFormData = z.infer<typeof taskSchema>
 
-/** ISO timestamp -> the "YYYY-MM-DDTHH:mm" that <input type="datetime-local"> wants. */
 function toDatetimeLocal(value?: string | null) {
   if (!value) return ''
   const date = new Date(value)
@@ -40,14 +39,11 @@ interface TaskModalProps {
   isOpen: boolean
   onClose: () => void
   task: Task | null
-  projectId: string
   defaultStatus: TaskStatus
   onSubmit: (data: TaskFormData) => Promise<void>
-  onUpdate?: (task: Task) => void
   members?: TaskAssignee[]
 }
 
-/** Only the fields the assignee picker needs, so any team-member shape fits. */
 export interface TaskAssignee {
   id: string
   full_name: string
@@ -58,22 +54,17 @@ export function TaskModal({
   isOpen,
   onClose,
   task,
-  projectId,
   defaultStatus,
   onSubmit,
-  onUpdate,
   members = [],
 }: TaskModalProps) {
   const isEditing = !!task
-  const [dueDate, setDueDate] = useState<string>('')
+  const [dueDate, setDueDate] = useState(() => toDatetimeLocal(task?.due_date))
   const [submitError, setSubmitError] = useState<string | null>(null)
 
   const {
     register,
     handleSubmit,
-    setValue,
-    reset,
-    watch,
     formState: { errors, isSubmitting },
   } = useForm<TaskFormData>({
     resolver: zodResolver(taskSchema),
@@ -88,24 +79,7 @@ export function TaskModal({
     },
   })
 
-  // The modal stays mounted between openings, so a task opened second would
-  // show the previous task's values without an explicit reset.
-  useEffect(() => {
-    if (!isOpen) return
-    reset({
-      title: task?.title || '',
-      description: task?.description || '',
-      status: task?.status || defaultStatus,
-      priority: task?.priority || 'medium',
-      assignee_id: task?.assignee_id || null,
-      story_points: task?.story_points ?? null,
-      due_date: task?.due_date || null,
-    })
-    setDueDate(toDatetimeLocal(task?.due_date))
-  }, [isOpen, task, defaultStatus, reset])
-
-  const watchedStatus = watch('status')
-  const watchedAssignee = watch('assignee_id')
+  const assigneeIsFormerMember = task?.assignee_id && !members.some((member) => member.id === task.assignee_id)
 
   const handleSubmitForm = async (data: TaskFormData) => {
     setSubmitError(null)
@@ -138,8 +112,9 @@ export function TaskModal({
         />
 
         <div>
-          <label className="label">Description</label>
+          <label className="label" htmlFor="task-description">Description</label>
           <textarea
+              id="task-description"
             {...register('description')}
             className="mt-1 min-h-[100px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             placeholder="Add details..."
@@ -151,8 +126,9 @@ export function TaskModal({
 
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="label">Status</label>
+            <label className="label" htmlFor="task-status">Status</label>
             <select
+              id="task-status"
               {...register('status')}
               className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
@@ -165,8 +141,9 @@ export function TaskModal({
           </div>
 
           <div>
-            <label className="label">Priority</label>
+            <label className="label" htmlFor="task-priority">Priority</label>
             <select
+              id="task-priority"
               {...register('priority')}
               className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
@@ -180,12 +157,14 @@ export function TaskModal({
         </div>
 
         <div>
-          <label className="label">Assignee</label>
+          <label className="label" htmlFor="task-assignee">Assignee</label>
           <select
+              id="task-assignee"
             {...register('assignee_id', { setValueAs: (value) => (value === '' ? null : value) })}
             className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <option value="">Unassigned</option>
+            {assigneeIsFormerMember && <option value={task.assignee_id!}>Former member</option>}
             {members.map((member) => (
               <option key={member.id} value={member.id}>
                 {member.full_name}
@@ -196,10 +175,11 @@ export function TaskModal({
 
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="label">Story Points</label>
+            <label className="label" htmlFor="task-story-points">Story Points</label>
             <select
+              id="task-story-points"
               {...register('story_points', {
-                // An empty option must read as "no estimate", not NaN.
+                // A blank estimate means no estimate, so send null.
                 setValueAs: (value) => (value === '' || Number.isNaN(Number(value)) ? null : Number(value)),
               })}
               className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -214,8 +194,9 @@ export function TaskModal({
           </div>
 
           <div>
-            <label className="label">Due Date</label>
+            <label className="label" htmlFor="task-due-date">Due Date</label>
             <input
+              id="task-due-date"
               type="datetime-local"
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
@@ -235,7 +216,7 @@ export function TaskModal({
         )}
 
         {submitError && (
-          <p className="text-sm text-red-600 dark:text-red-400">{submitError}</p>
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">{submitError}</p>
         )}
 
         <div className="flex justify-end gap-2 pt-4 border-t border-border">

@@ -1,144 +1,98 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { cn } from '@/lib/utils'
+import { useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { KanbanColumn } from './KanbanColumn'
 import { TaskModal, TaskAssignee } from './TaskModal'
+import { Button } from '@/components/ui/Button'
 import { useWebSocket } from '@/hooks/useWebSocket'
-import { Task, TaskStatus } from '@/types'
+import { Task, TaskPriority, TaskStatus } from '@/types'
 import { tasksApi } from '@/lib/api'
-import { useQueryClient } from '@tanstack/react-query'
-import { KANBAN_COLUMNS, TASK_STATUSES } from '@/lib/constants'
-import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
+import { TASK_PRIORITIES, TASK_STATUSES } from '@/lib/constants'
+import { apiErrorMessage } from '@/lib/utils'
 
 interface KanbanBoardProps {
   projectId: string
-  teamId: string
-  initialTasks: Task[]
-  currentUserId: string
-  members?: TaskAssignee[]
-  onTaskMove?: (taskId: string, status: TaskStatus, position: number) => void
-  onTaskUpdate?: (task: Task) => void
+  tasks: Task[]
+  members: TaskAssignee[]
 }
 
-export function KanbanBoard({
-  projectId,
-  teamId,
-  initialTasks,
-  currentUserId,
-  members = [],
-  onTaskMove,
-  onTaskUpdate,
-}: KanbanBoardProps) {
-  const queryClient = useQueryClient()
-  const [tasks, setTasks] = useState<Task[]>(initialTasks)
+export function KanbanBoard({ projectId, tasks, members }: KanbanBoardProps) {
+  const client = useQueryClient()
+  const [showCreate, setShowCreate] = useState(false)
+  const [priority, setPriority] = useState<TaskPriority | ''>('')
+  const [search, setSearch] = useState('')
+  const queryKey = ['tasks', projectId]
 
-  // The board can mount before the project's tasks finish loading, so sync up
-  // once the query hands them over.
-  useEffect(() => {
-    setTasks(initialTasks)
-  }, [initialTasks])
-  const [selectedTask, setSelectedTask] = useState<Task | null>(null)
-  const [isModalOpen, setIsModalOpen] = useState(false)
-  const [creatingTaskStatus, setCreatingTaskStatus] = useState<TaskStatus>('backlog')
-
-  const handleTaskMove = (taskId: string, status: TaskStatus, position: number) => {
-    setTasks((prev) =>
-      prev.map((task) =>
-        task.id === taskId ? { ...task, status, position } : task
+  const refresh = () => {
+    client.invalidateQueries({ queryKey })
+    client.invalidateQueries({ queryKey: ['my-tasks'] })
+  }
+  const move = useMutation({
+    mutationFn: ({ taskId, status }: { taskId: string; status: TaskStatus }) => {
+      const last = Math.max(0, ...tasks.filter((task) => task.status === status).map((task) => task.position))
+      return tasksApi.move(projectId, taskId, { status, position: last + 1 })
+    },
+    onSuccess: (updated) => {
+      client.setQueryData<Task[]>(queryKey, (current) =>
+        current?.map((task) => task.id === updated.id ? updated : task)
       )
-    )
-    onTaskMove?.(taskId, status, position)
-  }
-
-  const handleTaskUpdate = (updatedTask: Task) => {
-    setTasks((prev) => prev.map((task) => (task.id === updatedTask.id ? updatedTask : task)))
-    onTaskUpdate?.(updatedTask)
-    queryClient.invalidateQueries({ queryKey: ['tasks', updatedTask.id] })
-  }
-
-  // One submit handler for both modes: editing used to fall through to
-  // tasksApi.create, which quietly duplicated the task instead of saving it.
-  const handleSubmitTask = async (data: any) => {
-    if (selectedTask) {
-      const updated = await tasksApi.update(projectId, selectedTask.id, data)
-      handleTaskUpdate(updated)
-    } else {
-      const newTask = await tasksApi.create(projectId, { ...data, status: creatingTaskStatus })
-      setTasks((prev) => [...prev, newTask])
-      queryClient.invalidateQueries({ queryKey: ['tasks', projectId] })
-    }
-    setIsModalOpen(false)
-  }
-
-  const handleWebSocketTaskMoved = (data: any) => {
-    if (data.user.id === currentUserId) return
-    setTasks((prev) =>
-      prev.map((task) =>
-        task.id === data.task_id
-          ? { ...task, status: data.new_status, position: data.position }
-          : task
-      )
-    )
-  }
-
-  const handleWebSocketTaskCreated = (data: any) => {
-    if (data.user.id === currentUserId) return
-    queryClient.invalidateQueries({ queryKey: ['tasks', projectId] })
-  }
-
-  const handleWebSocketTaskDeleted = (data: any) => {
-    if (data.user.id === currentUserId) return
-    setTasks((prev) => prev.filter((task) => task.id !== data.task_id))
-  }
-
+      refresh()
+    },
+  })
   useWebSocket({
-    teamId,
-    onTaskMoved: handleWebSocketTaskMoved,
-    onTaskCreated: handleWebSocketTaskCreated,
-    onTaskDeleted: handleWebSocketTaskDeleted,
+    projectId,
+    onTaskMoved: refresh,
+    onTaskCreated: refresh,
+    onTaskUpdated: refresh,
+    onTaskDeleted: refresh,
   })
 
-  const columns = KANBAN_COLUMNS.map((status) => {
-    const columnTasks = tasks
-      .filter((task) => task.status === status)
-      .sort((a, b) => a.position - b.position)
+  function moveTask(taskId: string, status: TaskStatus) {
+    if (!move.isPending && tasks.some((task) => task.id === taskId)) {
+      move.mutate({ taskId, status })
+    }
+  }
 
-    const statusInfo = TASK_STATUSES.find((s) => s.value === status)!
-
-    return (
-      <KanbanColumn
-        key={status}
-        status={status}
-        title={statusInfo.label}
-        tasks={columnTasks}
-        onTaskMove={handleTaskMove}
-        onTaskClick={(task) => {
-          setSelectedTask(task)
-          setIsModalOpen(true)
-        }}
-        onAddTask={() => {
-          setCreatingTaskStatus(status)
-          setSelectedTask(null)
-          setIsModalOpen(true)
-        }}
-      />
-    )
-  })
+  const assigneeNames = Object.fromEntries(members.map((member) => [member.id, member.full_name]))
+  const visibleTasks = tasks.filter((task) =>
+    (!priority || task.priority === priority)
+    && task.title.toLowerCase().includes(search.trim().toLowerCase())
+  )
 
   return (
-    <div className="flex h-[calc(100vh-200px)] overflow-x-auto gap-4 p-4 pb-8">
-      {columns}
-      <TaskModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        task={selectedTask}
-        projectId={projectId}
-        defaultStatus={creatingTaskStatus}
-        onSubmit={handleSubmitTask}
-        onUpdate={handleTaskUpdate}
-        members={members}
-      />
-    </div>
+    <section aria-label="Project board" className="flex min-w-0 flex-col">
+      <div className="flex flex-wrap items-end gap-3 border-b border-border px-4 py-3">
+        <label className="grid gap-1 text-sm">
+          Find tasks
+          <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
+            className="h-9 w-40 rounded-md border border-input bg-background px-2 sm:w-56" />
+        </label>
+        <label className="grid gap-1 text-sm">
+          Priority
+          <select value={priority} onChange={(event) => setPriority(event.target.value as TaskPriority | '')}
+            className="h-9 rounded-md border border-input bg-background px-2">
+            <option value="">All priorities</option>
+            {TASK_PRIORITIES.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
+          </select>
+        </label>
+        <Button className="ml-auto" onClick={() => setShowCreate(true)}>New task</Button>
+      </div>
+      {move.isError && <p role="alert" className="mx-4 mt-3 text-sm text-red-700 dark:text-red-400">{apiErrorMessage(move.error, 'Could not move the task. Try again.')}</p>}
+      {(priority || search) && visibleTasks.length === 0 && <p className="px-4 pt-3 text-sm">No tasks match your filters.</p>}
+      <div className="flex min-w-0 gap-3 overflow-x-auto px-4 py-4">
+        {TASK_STATUSES.map(({ value, label }) => (
+          <KanbanColumn key={value} status={value} title={label}
+            tasks={visibleTasks.filter((task) => task.status === value).sort((a, b) => a.position - b.position)}
+            onTaskMove={moveTask} moving={move.isPending} assigneeNames={assigneeNames} />
+        ))}
+      </div>
+      {showCreate && <TaskModal isOpen onClose={() => setShowCreate(false)} task={null}
+        defaultStatus="backlog" members={members}
+        onSubmit={async (data) => {
+          await tasksApi.create(projectId, data)
+          refresh()
+        }} />}
+    </section>
   )
 }

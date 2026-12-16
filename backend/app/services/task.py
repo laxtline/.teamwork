@@ -24,6 +24,7 @@ class TaskService:
         if not project:
             raise ForbiddenError("Not authorized to create tasks in this project")
 
+        await self._validate_assignee(project_id, data.assignee_id)
         max_pos = await self.db.execute(
             select(func.max(Task.position)).where(Task.project_id == project_id, Task.status == data.status)
         )
@@ -40,6 +41,7 @@ class TaskService:
             story_points=data.story_points,
             position=max_position + 1.0,
             due_date=data.due_date,
+            completed_at=datetime.now(timezone.utc) if data.status == 'done' else None,
         )
         self.db.add(task)
         await self.db.flush()
@@ -96,6 +98,7 @@ class TaskService:
             .options(
                 joinedload(Task.assignee),
                 joinedload(Task.reporter),
+                joinedload(Task.project),
                 selectinload(Task.comments).joinedload(Comment.user),
                 selectinload(Task.activities).joinedload(TaskActivity.user)
             )
@@ -107,10 +110,12 @@ class TaskService:
             raise ForbiddenError("Not a project member")
         return task
 
-    async def update_task(self, task_id: uuid.UUID, user_id: uuid.UUID, data: TaskUpdate) -> Task:
+    async def update_task(self, task_id: uuid.UUID, user_id: uuid.UUID, data: TaskUpdate, *, project_id: uuid.UUID) -> Task:
         task = await self.get_task(task_id, user_id)
-        if not task:
+        if not task or task.project_id != project_id:
             raise NotFoundError("Task", task_id)
+        if not await self._can_manage_task(project_id, user_id):
+            raise ForbiddenError("Task changes require a team member role")
 
         old_values = {}
         new_values = {}
@@ -139,19 +144,20 @@ class TaskService:
             new_values["priority"] = data.priority
             task.priority = data.priority
 
-        if data.assignee_id is not None and data.assignee_id != task.assignee_id:
+        if "assignee_id" in data.model_fields_set and data.assignee_id != task.assignee_id:
+            await self._validate_assignee(task.project_id, data.assignee_id)
             old_values["assignee_id"] = str(task.assignee_id) if task.assignee_id else None
-            new_values["assignee_id"] = str(data.assignee_id) if data.assignee_id else None
+            new_values["assignee_id"] = str(data.assignee_id) if data.assignee_id else None if data.assignee_id else None
             task.assignee_id = data.assignee_id
 
-        if data.story_points is not None and data.story_points != task.story_points:
+        if "story_points" in data.model_fields_set and data.story_points != task.story_points:
             old_values["story_points"] = task.story_points
             new_values["story_points"] = data.story_points
             task.story_points = data.story_points
 
-        if data.due_date is not None and data.due_date != task.due_date:
+        if "due_date" in data.model_fields_set and data.due_date != task.due_date:
             old_values["due_date"] = task.due_date.isoformat() if task.due_date else None
-            new_values["due_date"] = data.due_date.isoformat() if data.due_date else None
+            new_values["due_date"] = data.due_date.isoformat() if data.due_date else None if data.due_date else None
             task.due_date = data.due_date
 
         if old_values:
@@ -168,10 +174,12 @@ class TaskService:
         await self.db.refresh(task)
         return task
 
-    async def move_task(self, task_id: uuid.UUID, user_id: uuid.UUID, data: TaskMove) -> Task:
+    async def move_task(self, task_id: uuid.UUID, user_id: uuid.UUID, data: TaskMove, *, project_id: uuid.UUID) -> Task:
         task = await self.get_task(task_id, user_id)
-        if not task:
+        if not task or task.project_id != project_id:
             raise NotFoundError("Task", task_id)
+        if not await self._can_manage_task(project_id, user_id):
+            raise ForbiddenError("Task changes require a team member role")
 
         old_status = task.status
         old_position = task.position
@@ -205,14 +213,14 @@ class TaskService:
         await self.db.refresh(task)
         return task
 
-    async def assign_task(self, task_id: uuid.UUID, user_id: uuid.UUID, data: TaskAssign) -> Task:
+    async def assign_task(self, task_id: uuid.UUID, user_id: uuid.UUID, data: TaskAssign, *, project_id: uuid.UUID) -> Task:
         task = await self.get_task(task_id, user_id)
-        if not task:
+        if not task or task.project_id != project_id:
             raise NotFoundError("Task", task_id)
+        if not await self._can_manage_task(project_id, user_id):
+            raise ForbiddenError("Task changes require a team member role")
 
-        if data.assignee_id:
-            if not await self._is_project_member(task.project_id, data.assignee_id):
-                raise ForbiddenError("Assignee must be a project member")
+        await self._validate_assignee(task.project_id, data.assignee_id)
 
         old_assignee = task.assignee_id
         task.assignee_id = data.assignee_id
@@ -249,24 +257,27 @@ class TaskService:
         await self.db.commit()
         return True
 
-    async def _get_project_with_permission(self, project_id: uuid.UUID, user_id: uuid.UUID, min_role: str) -> Project | None:
+    async def _get_project_with_permission(
+        self, project_id: uuid.UUID, user_id: uuid.UUID, min_role: str
+    ) -> Project | None:
         result = await self.db.execute(
-            select(Project)
+            select(Project, TeamMember.role)
             .join(TeamMember, Project.team_id == TeamMember.team_id)
             .where(Project.id == project_id, TeamMember.user_id == user_id)
         )
-        project = result.scalar_one_or_none()
-        if not project:
+        row = result.one_or_none()
+        if row is None:
             return None
 
-        member_result = await self.db.execute(
-            select(TeamMember).where(TeamMember.team_id == project.team_id, TeamMember.user_id == user_id)
-        )
-        member = member_result.scalar_one_or_none()
-        role_hierarchy = {"viewer": 0, "member": 1, "admin": 2, "owner": 3}
-        if not member or role_hierarchy.get(member.role, 0) < role_hierarchy.get(min_role, 0):
+        project, role = row
+        levels = {"viewer": 0, "member": 1, "admin": 2, "owner": 3}
+        if levels.get(role, 0) < levels[min_role]:
             return None
         return project
+
+    async def _validate_assignee(self, project_id: uuid.UUID, assignee_id: uuid.UUID | None):
+        if assignee_id and not await self._is_project_member(project_id, assignee_id):
+            raise ForbiddenError("Assignee must be a project member")
 
     async def _is_project_member(self, project_id: uuid.UUID, user_id: uuid.UUID) -> bool:
         result = await self.db.execute(

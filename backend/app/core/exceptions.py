@@ -36,7 +36,7 @@ class ValidationError(AppException):
 def register_exception_handlers(app: FastAPI):
     @app.exception_handler(SQLAlchemyError)
     async def db_exception_handler(request: Request, exc: SQLAlchemyError):
-        logger.error(f"Database error: {exc}", exc_info=True)
+        logger.error("Database error (%s)", type(exc).__name__)
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content={"detail": "Database temporarily unavailable. Please try again."}
@@ -46,6 +46,7 @@ def register_exception_handlers(app: FastAPI):
     async def http_exception_handler(request: Request, exc: HTTPException):
         return JSONResponse(
             status_code=exc.status_code,
+            headers=exc.headers,
             content={"detail": exc.detail}
         )
 
@@ -58,7 +59,7 @@ def register_exception_handlers(app: FastAPI):
 
     @app.exception_handler(Exception)
     async def generic_exception_handler(request: Request, exc: Exception):
-        logger.error(f"Unexpected error: {exc}", exc_info=True)
+        logger.error("Unexpected error (%s)", type(exc).__name__)
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"detail": "Internal server error. Our team has been notified."}

@@ -1,7 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-// The API layer is built on axios, so we swap it out for a fake instance and
-// check the URLs and payloads our methods send.
 const mockInstance = {
   get: vi.fn(),
   post: vi.fn(),

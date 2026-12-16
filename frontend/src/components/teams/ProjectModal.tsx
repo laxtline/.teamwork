@@ -88,7 +88,6 @@ export function ProjectModal({ teamId, isOpen, onClose, project }: ProjectModalP
     }
   }
 
-  // Populate form when editing
   if (isEditing && project) {
     setValue('name', project.name)
     setValue('key_prefix', project.key_prefix)

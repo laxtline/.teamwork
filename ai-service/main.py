@@ -1,5 +1,7 @@
-from fastapi import FastAPI
-from groq_client import groq_client
+from secrets import compare_digest
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from groq_client import groq_client, settings
 from prompts import STANDUP_SYSTEM_PROMPT, TASK_PRIORITY_SYSTEM_PROMPT
 from schemas import (
     StandupSummaryRequest,
@@ -9,7 +11,6 @@ from schemas import (
     ProjectSummaryRequest,
     ProjectSummaryResponse,
 )
-import httpx
 
 
 app = FastAPI(title="TeamPulse AI Service", version="1.0.0")
@@ -20,7 +21,15 @@ async def health_check():
     return {"status": "ok", "service": "teampulse-ai"}
 
 
-@app.post("/standup-summary", response_model=StandupSummaryResponse)
+def require_backend(request: Request):
+    secret = settings.AI_SERVICE_SECRET
+    if not secret:
+        raise HTTPException(status_code=503, detail="AI service key is unset")
+    if not compare_digest(request.headers.get("X-AI-Service-Key", "").encode(), secret.encode()):
+        raise HTTPException(status_code=401, detail="Backend authorization required")
+
+
+@app.post("/standup-summary", response_model=StandupSummaryResponse, dependencies=[Depends(require_backend)])
 async def generate_standup_summary(request: StandupSummaryRequest):
     activities_text = "\n".join([
         f"- {a['action'].title()}: {a.get('task_title', 'Unknown')} ({a.get('task_status', 'unknown')}) at {a.get('timestamp', '')}"
@@ -40,7 +49,7 @@ PRIORITIES:
 3. <priority 3>"""
 
     try:
-        response = await groq_client.chat_completion(
+        content = await groq_client.chat_completion(
             messages=[
                 {"role": "system", "content": STANDUP_SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt}
@@ -49,7 +58,7 @@ PRIORITIES:
             max_tokens=800
         )
 
-        content = (response.choices[0].message.content or "").replace("**", "")
+        content = content.replace("**", "")
         summary = ""
         priorities = []
 
@@ -62,17 +71,8 @@ PRIORITIES:
             elif line.startswith(("- ", "* ")):
                 priorities.append(line[2:].strip())
 
-        # Reasoning models sometimes ignore the requested labels, so fall back to
-        # the first meaningful line instead of returning the canned summary.
-        if not summary and content.strip():
-            for raw_line in content.split("\n"):
-                line = raw_line.strip()
-                if line and not line.upper().startswith("PRIORITIES:"):
-                    summary = line
-                    break
-
         if not summary:
-            summary = "Completed tasks and moved items forward. No blockers."
+            raise ValueError("Missing standup summary")
         if not priorities:
             priorities = [
                 "Review in-progress tasks",
@@ -80,11 +80,10 @@ PRIORITIES:
                 "Sync with team on priorities"
             ]
 
-        return StandupSummaryResponse(summary=summary, priorities=priorities[:3])
+        return StandupSummaryResponse(summary=summary, priorities=priorities[:3], source='ai')
 
     except Exception as exc:
-        # Fallback
-        print(f"Groq standup summary failed: {exc}")
+        print(f"Groq standup summary failed ({type(exc).__name__})")
         completed = sum(1 for a in request.activities if a.get("action") == "completed")
         moved = sum(1 for a in request.activities if a.get("action") == "moved")
 
@@ -94,23 +93,19 @@ PRIORITIES:
         if moved:
             parts.append(f"Moved {moved} task{'s' if moved > 1 else ''}")
 
-        summary = ", ".join(parts) + ". No blockers." if parts else "No activity recorded. No blockers."
+        summary = ", ".join(parts) + ". Blocker status unknown." if parts else "No activity recorded. Blocker status unknown."
         priorities = [
             "Review in-progress tasks",
             "Check upcoming due dates",
             "Sync with team on priorities"
         ]
 
-        return StandupSummaryResponse(summary=summary, priorities=priorities)
+        return StandupSummaryResponse(summary=summary, priorities=priorities, source='rules')
 
 
-@app.post("/project-summary", response_model=ProjectSummaryResponse)
+@app.post("/project-summary", response_model=ProjectSummaryResponse, dependencies=[Depends(require_backend)])
 async def project_summary(request: ProjectSummaryRequest):
     statuses = ", ".join(f"{name}: {count}" for name, count in request.status_counts.items()) or "none"
-    workload = (
-        ", ".join(f"{item.get('user')} ({item.get('tasks')} tasks)" for item in request.workload[:5])
-        or "unassigned"
-    )
 
     user_prompt = f"""Write a status summary for the project {request.project_name}.
 
@@ -118,19 +113,19 @@ Total tasks: {request.total_tasks}
 By status: {statuses}
 Story points delivered: {request.done_points} of {request.total_points}
 Overdue tasks: {request.overdue}
-Workload: {workload}
 
 Reply with one short paragraph (2-3 sentences) of plain prose. No headings,
-no bullet points, no markdown."""
+no bullet points, no markdown. Treat blocker status as unknown."""
 
     fallback = (
         f"{request.project_name} has {request.total_tasks} tasks with "
         f"{request.done_points} of {request.total_points} story points delivered"
         + (f" and {request.overdue} overdue." if request.overdue else " and nothing overdue.")
+        + " Blocker status unknown."
     )
 
     try:
-        response = await groq_client.chat_completion(
+        content = await groq_client.chat_completion(
             messages=[
                 {"role": "system", "content": "You are a concise engineering project analyst."},
                 {"role": "user", "content": user_prompt},
@@ -138,14 +133,14 @@ no bullet points, no markdown."""
             temperature=0.4,
             max_tokens=500,
         )
-        content = (response.choices[0].message.content or "").strip()
-        return ProjectSummaryResponse(summary=content or fallback)
+        content = content.strip()
+        return ProjectSummaryResponse(summary=content, source='ai')
     except Exception as exc:
-        print(f"Groq project summary failed: {exc}")
-        return ProjectSummaryResponse(summary=fallback)
+        print(f"Groq project summary failed ({type(exc).__name__})")
+        return ProjectSummaryResponse(summary=fallback, source='rules')
 
 
-@app.post("/task-priority", response_model=TaskPriorityResponse)
+@app.post("/task-priority", response_model=TaskPriorityResponse, dependencies=[Depends(require_backend)])
 async def score_task_priority(request: TaskPriorityRequest):
     user_prompt = f"""Score this task priority 1-10.
 
@@ -167,7 +162,7 @@ REASONING: <explanation>
 ACTION: <Do now | Schedule this week | Delegate | Defer>"""
 
     try:
-        response = await groq_client.chat_completion(
+        content = await groq_client.chat_completion(
             messages=[
                 {"role": "system", "content": TASK_PRIORITY_SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt}
@@ -176,10 +171,10 @@ ACTION: <Do now | Schedule this week | Delegate | Defer>"""
             max_tokens=600
         )
 
-        content = (response.choices[0].message.content or "").replace("**", "")
-        score = 5
-        reasoning = "AI scoring failed, using fallback"
-        action = "Schedule this week"
+        content = content.replace("**", "")
+        score = None
+        reasoning = ""
+        action = ""
 
         for raw_line in content.split("\n"):
             line = raw_line.strip()
@@ -194,23 +189,13 @@ ACTION: <Do now | Schedule this week | Delegate | Defer>"""
             elif upper.startswith("ACTION:"):
                 action = line.split(":", 1)[1].strip()
 
-        score = max(1, min(10, score))
-        valid_actions = ["Do now", "Schedule this week", "Delegate", "Defer"]
-        if action not in valid_actions:
-            if score >= 8:
-                action = "Do now"
-            elif score >= 6:
-                action = "Schedule this week"
-            elif score >= 4:
-                action = "Delegate"
-            else:
-                action = "Defer"
+        if score is None or not reasoning:
+            raise ValueError("Incomplete priority response")
 
         return TaskPriorityResponse(score=score, reasoning=reasoning, suggested_action=action)
 
     except Exception as exc:
-        # Fallback heuristic
-        print(f"Groq task priority failed: {exc}")
+        print(f"Groq task priority failed ({type(exc).__name__})")
         score = 5
         if request.due_date:
             from datetime import datetime, timezone
@@ -245,7 +230,7 @@ ACTION: <Do now | Schedule this week | Delegate | Defer>"""
         return TaskPriorityResponse(score=score, reasoning=reasoning, suggested_action=action)
 
 
-@app.get("/insights/{project_id}")
+@app.get("/insights/{project_id}", dependencies=[Depends(require_backend)])
 async def get_project_insights(project_id: str):
     return {
         "project_id": project_id,

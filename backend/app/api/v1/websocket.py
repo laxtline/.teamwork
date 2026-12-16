@@ -1,73 +1,87 @@
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query, status
-from sqlalchemy.ext.asyncio import AsyncSession
+import asyncio
 import uuid
-from app.services.websocket import manager, authenticate_websocket
-from app.core.database import get_db
-from app.models.team import TeamMember
-from app.models.project import Project
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from sqlalchemy import select
+from jwt import InvalidTokenError
+
+from app.core.config import get_settings
+from app.core.database import async_session_maker
+from app.core.security import verify_access_token
+from app.dependencies.auth import active_session
+from app.models.project import Project
+from app.models.team import TeamMember
+from app.models.user import User
+from app.services.websocket import manager
 
 router = APIRouter(prefix="/ws", tags=["websocket"])
+POLICY_VIOLATION = status.WS_1008_POLICY_VIOLATION
 
 
-async def _is_member(db: AsyncSession, team_id: uuid.UUID, user_id: uuid.UUID) -> bool:
-    result = await db.execute(
-        select(TeamMember).where(TeamMember.team_id == team_id, TeamMember.user_id == user_id)
-    )
-    return result.scalar_one_or_none() is not None
+async def _serve(websocket: WebSocket, *, team_id=None, project_id=None):
+    protocols = websocket.scope.get("subprotocols", [])
+    bearer = next((value[7:] for value in protocols if value.startswith("bearer.")), "")
+    if (
+        websocket.headers.get("origin") not in get_settings().cors_origins
+        or "teampulse" not in protocols
+    ):
+        await websocket.close(code=POLICY_VIOLATION)
+        return
 
-
-async def _serve(websocket: WebSocket, team_id: uuid.UUID, user_id: uuid.UUID, user_name: str):
-    await manager.connect(websocket, team_id, user_id, user_name)
     try:
+        user_id = uuid.UUID(verify_access_token(bearer)["sub"])
+    except (ValueError, KeyError, TypeError, InvalidTokenError):
+        await websocket.close(code=POLICY_VIOLATION)
+        return
+
+    async def authorized():
+        try:
+            payload = verify_access_token(bearer)
+            async with async_session_maker() as db:
+                membership = (
+                    select(User.full_name).join(TeamMember, TeamMember.user_id == User.id)
+                    .where(User.id == user_id, User.is_active, TeamMember.team_id == team_id,
+                           active_session(user_id, payload.get('session')))
+                )
+                if project_id:
+                    membership = membership.join(Project, Project.team_id == TeamMember.team_id).where(
+                        Project.id == project_id
+                    )
+                return await db.scalar(membership)
+        except InvalidTokenError:
+            return None
+
+    if project_id:
+        async with async_session_maker() as db:
+            team_id = await db.scalar(select(Project.team_id).where(Project.id == project_id))
+    user_name = await authorized()
+    if user_name is None:
+        await websocket.close(code=POLICY_VIOLATION)
+        return
+
+    try:
+        await manager.connect(websocket, team_id, user_id, user_name, authorized)
         while True:
-            data = await websocket.receive_json()
-            await manager.handle_message(websocket, team_id, user_id, user_name, data)
-    except WebSocketDisconnect:
-        pass
-    except Exception:
+            try:
+                message = await asyncio.wait_for(websocket.receive_json(), timeout=10)
+            except TimeoutError:
+                message = None
+            if not await authorized():
+                await websocket.close(code=POLICY_VIOLATION)
+                return
+            if isinstance(message, dict):
+                await manager.handle_message(websocket, team_id, user_id, user_name, message)
+    except (WebSocketDisconnect, ValueError, RuntimeError):
         pass
     finally:
         manager.disconnect(websocket, team_id, user_id, user_name)
 
 
-# This has to come before "/{team_id}" or "projects" would be parsed as a team id.
 @router.websocket("/projects/{project_id}")
-async def websocket_project_endpoint(
-    websocket: WebSocket,
-    project_id: uuid.UUID,
-    token: str = Query(...),
-    db: AsyncSession = Depends(get_db)
-):
-    try:
-        user_id, user_name = await authenticate_websocket(websocket, token)
-    except Exception:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-        return
-
-    project = await db.get(Project, project_id)
-    if not project or not await _is_member(db, project.team_id, user_id):
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-        return
-
-    await _serve(websocket, project.team_id, user_id, user_name)
+async def websocket_project_endpoint(websocket: WebSocket, project_id: uuid.UUID):
+    await _serve(websocket, project_id=project_id)
 
 
 @router.websocket("/{team_id}")
-async def websocket_endpoint(
-    websocket: WebSocket,
-    team_id: uuid.UUID,
-    token: str = Query(...),
-    db: AsyncSession = Depends(get_db)
-):
-    try:
-        user_id, user_name = await authenticate_websocket(websocket, token)
-    except Exception:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-        return
-
-    if not await _is_member(db, team_id, user_id):
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-        return
-
-    await _serve(websocket, team_id, user_id, user_name)
+async def websocket_endpoint(websocket: WebSocket, team_id: uuid.UUID):
+    await _serve(websocket, team_id=team_id)

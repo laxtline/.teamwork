@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 from typing import Optional
 from datetime import datetime
 import uuid
@@ -12,7 +12,7 @@ class TaskCreate(BaseModel):
     assignee_id: Optional[uuid.UUID] = None
     reporter_id: Optional[uuid.UUID] = None
     story_points: Optional[int] = Field(default=None, ge=0, le=100)
-    due_date: Optional[datetime] = None
+    due_date: Optional[AwareDatetime] = None
 
 
 class TaskUpdate(BaseModel):
@@ -22,12 +22,12 @@ class TaskUpdate(BaseModel):
     priority: Optional[str] = Field(default=None, pattern="^(low|medium|high|urgent)$")
     assignee_id: Optional[uuid.UUID] = None
     story_points: Optional[int] = Field(default=None, ge=0, le=100)
-    due_date: Optional[datetime] = None
+    due_date: Optional[AwareDatetime] = None
 
 
 class TaskMove(BaseModel):
     status: str = Field(pattern="^(backlog|todo|in_progress|review|done)$")
-    position: float
+    position: float = Field(allow_inf_nan=False)
 
 
 class TaskAssign(BaseModel):
@@ -55,6 +55,7 @@ class TaskResponse(BaseModel):
 
 
 class TaskDetailResponse(TaskResponse):
+    team_id: uuid.UUID
     assignee: Optional["UserBrief"] = None
     reporter: Optional["UserBrief"] = None
     comments: list["CommentResponse"] = []
@@ -106,3 +107,11 @@ class AIPriorityResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+class MyTasksResponse(BaseModel):
+    total: int
+    in_progress: int
+    done: int
+    overdue: int
+    due_soon: int
+    tasks: list[TaskResponse]

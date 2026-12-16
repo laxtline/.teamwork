@@ -48,6 +48,7 @@ export interface Project {
 }
 
 export interface Task {
+  team_id?: string
   id: string
   project_id: string
   title: string

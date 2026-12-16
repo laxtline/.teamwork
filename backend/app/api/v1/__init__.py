@@ -7,7 +7,6 @@ from app.api.v1 import (
     ai,
     websocket,
     notifications,
-    diagnostics,
 )
 from fastapi import APIRouter
 
@@ -22,7 +21,6 @@ api_router.include_router(comments.router)
 api_router.include_router(ai.router)
 api_router.include_router(websocket.router)
 api_router.include_router(notifications.router)
-api_router.include_router(diagnostics.router)
 
 
 @api_router.get("/health")

@@ -1,36 +1,35 @@
-import { test, expect } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
+import { test, expect, login, apiOrigin } from './fixtures'
 
-test.describe('Teams', () => {
-  test.beforeEach(async ({ page }) => {
-    // Login first
-    await page.goto('/login')
-    await page.fill('input[type="email"]', 'arjun@teampulse.ac')
-    await page.fill('input[type="password"]', 'Passcode@9938')
-    await page.click('button:has-text("Sign in")')
-    await expect(page).toHaveURL(/\/dashboard/)
+test('creates a team and opens its project list', async ({ page, account }) => {
+  const name = 'Release Team ' + randomUUID().slice(0, 8)
+  await login(page, account)
+  await page.goto('/teams')
+  await expect(page.getByRole('heading', { name: 'Teams', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Create Team', exact: true }).first().click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Team Name').fill(name)
+  await dialog.getByRole('button', { name: 'Create Team' }).click()
+  await page.getByText(name, { exact: true }).click()
+  await expect(page).toHaveURL(/\/teams\/[0-9a-f-]+$/)
+  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+})
+
+test('dashboard shows pending, retry and empty states', async ({ page, account }) => {
+  let allowResponse: () => void = () => {}
+  const unblock = new Promise<void>((resolve) => { allowResponse = resolve })
+  let fail = true
+  await page.route(apiOrigin + '/api/v1/tasks/mine', async (route) => {
+    await unblock
+    await route.fulfill(fail
+      ? { status: 503, json: { detail: 'Temporarily unavailable' } }
+      : { json: { total: 0, done: 0, in_progress: 0, overdue: 0, due_soon: 0, tasks: [] } })
   })
-
-  test('should display teams page', async ({ page }) => {
-    await page.goto('/teams')
-    await expect(page.locator('h1:has-text("Teams")')).toBeVisible()
-  })
-
-  test('should create a new team', async ({ page }) => {
-    await page.goto('/teams')
-    await page.click('button:has-text("Create Team")')
-    await expect(page.locator('h2:has-text("Create New Team")')).toBeVisible()
-
-    await page.fill('input[placeholder="e.g., Acme Corp"]', 'Test Team')
-    await page.fill('textarea[placeholder="Brief description of your team..."]', 'A test team for E2E testing')
-    await page.click('button:has-text("Create Team")')
-
-    await expect(page.locator('text=Test Team')).toBeVisible()
-  })
-
-  test('should navigate to team detail', async ({ page }) => {
-    await page.goto('/teams')
-    // Click on first team card
-    await page.locator('[data-testid="team-card"]').first().click()
-    await expect(page).toHaveURL(/\/teams\//)
-  })
+  await login(page, account)
+  await expect(page.getByText('Loading tasks...')).toBeVisible()
+  allowResponse()
+  await expect(page.getByRole('alert').getByText('Could not load your tasks.')).toBeVisible()
+  fail = false
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByText('You have no open tasks assigned to you.')).toBeVisible()
 })

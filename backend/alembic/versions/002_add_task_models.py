@@ -10,7 +10,6 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
-# revision identifiers, used by Alembic.
 revision: str = '002'
 down_revision: Union[str, None] = '001'
 branch_labels: Union[str, Sequence[str], None] = None
@@ -18,7 +17,6 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    # Create task_activities table
     op.create_table(
         'task_activities',
         sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text('gen_random_uuid()')),
@@ -31,7 +29,6 @@ def upgrade() -> None:
     )
     op.create_index('ix_task_activities_task_created', 'task_activities', ['task_id', 'created_at'])
 
-    # Create ai_priority_scores table
     op.create_table(
         'ai_priority_scores',
         sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text('gen_random_uuid()')),
@@ -44,7 +41,6 @@ def upgrade() -> None:
     )
     op.create_index('ix_ai_priority_scores_task_created', 'ai_priority_scores', ['task_id', 'created_at'])
 
-    # Create notification_preferences table
     op.create_table(
         'notification_preferences',
         sa.Column('user_id', postgresql.UUID(as_uuid=True), sa.ForeignKey('users.id', ondelete='CASCADE'), primary_key=True),

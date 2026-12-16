@@ -10,7 +10,6 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
-# revision identifiers, used by Alembic.
 revision: str = '001'
 down_revision: Union[str, None] = None
 branch_labels: Union[str, Sequence[str], None] = None
@@ -18,10 +17,8 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    # Enable UUID extension
     op.execute('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"')
 
-    # Users table
     op.create_table(
         'users',
         sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text('gen_random_uuid()')),
@@ -37,7 +34,6 @@ def upgrade() -> None:
     )
     op.create_index('ix_users_email', 'users', ['email'])
 
-    # OAuth accounts table
     op.create_table(
         'oauth_accounts',
         sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text('gen_random_uuid()')),
@@ -52,7 +48,6 @@ def upgrade() -> None:
     op.create_unique_constraint('uq_oauth_provider_user', 'oauth_accounts', ['provider', 'provider_user_id'])
     op.create_index('ix_oauth_accounts_user_id', 'oauth_accounts', ['user_id'])
 
-    # Teams table
     op.create_table(
         'teams',
         sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text('gen_random_uuid()')),
@@ -65,7 +60,6 @@ def upgrade() -> None:
     )
     op.create_index('ix_teams_slug', 'teams', ['slug'])
 
-    # Team members table
     op.create_table(
         'team_members',
         sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text('gen_random_uuid()')),
@@ -77,7 +71,6 @@ def upgrade() -> None:
     op.create_unique_constraint('uq_team_member', 'team_members', ['team_id', 'user_id'])
     op.create_index('ix_team_members_user_id', 'team_members', ['user_id'])
 
-    # Projects table
     op.create_table(
         'projects',
         sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text('gen_random_uuid()')),
@@ -90,7 +83,6 @@ def upgrade() -> None:
     )
     op.create_index('ix_projects_team_id', 'projects', ['team_id'])
 
-    # Tasks table
     op.create_table(
         'tasks',
         sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text('gen_random_uuid()')),
@@ -112,7 +104,6 @@ def upgrade() -> None:
     op.create_index('idx_tasks_assignee_status', 'tasks', ['assignee_id', 'status'])
     op.create_index('idx_tasks_due_date', 'tasks', ['due_date'], postgresql_where=sa.text('due_date IS NOT NULL'))
 
-    # Comments table
     op.create_table(
         'comments',
         sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text('gen_random_uuid()')),
@@ -124,7 +115,6 @@ def upgrade() -> None:
     )
     op.create_index('idx_comments_task_created', 'comments', ['task_id', 'created_at'])
 
-    # Activities table
     op.create_table(
         'activities',
         sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text('gen_random_uuid()')),
@@ -137,7 +127,6 @@ def upgrade() -> None:
     )
     op.create_index('idx_activities_task_created', 'activities', ['task_id', 'created_at'])
 
-    # Refresh tokens table
     op.create_table(
         'refresh_tokens',
         sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text('gen_random_uuid()')),

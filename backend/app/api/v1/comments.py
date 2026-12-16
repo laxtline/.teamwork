@@ -96,7 +96,7 @@ async def update_comment(
     db: AsyncSession = Depends(get_db)
 ):
     service = CommentService(db)
-    comment = await service.update_comment(comment_id, current_user.id, data)
+    comment = await service.update_comment(task_id, comment_id, current_user.id, data)
     response = _to_response(comment, current_user)
 
     team_id = await _team_id_for_task(db, task_id)
@@ -117,7 +117,6 @@ async def delete_comment(
     db: AsyncSession = Depends(get_db)
 ):
     service = CommentService(db)
-    # Get user role in team for permission check
     task_result = await db.execute(select(Task).where(Task.id == task_id))
     task = task_result.scalar_one_or_none()
     if not task:
@@ -129,9 +128,10 @@ async def delete_comment(
         .where(Project.id == task.project_id, TeamMember.user_id == current_user.id)
     )
     member = member_result.scalar_one_or_none()
-    user_role = member.role if member else "viewer"
+    if not member:
+        raise HTTPException(status_code=403, detail="Team membership required")
 
-    await service.delete_comment(comment_id, current_user.id, user_role)
+    await service.delete_comment(task_id, comment_id, current_user.id, member.role)
 
     team_id = await _team_id_for_task(db, task_id)
     if team_id:

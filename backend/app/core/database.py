@@ -13,14 +13,7 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "postgres", "db", "host.docker.i
 
 
 def database_url() -> str:
-    """Turn whatever the database provider gives us into an asyncpg URL.
-
-    Hosting providers hand out a libpq style url:
-      postgresql://user:pass@host/db?sslmode=require&channel_binding=require
-    SQLAlchemy needs the asyncpg driver spelled out, asyncpg wants ssl=require
-    instead of sslmode=require, and it raises on libpq-only options such as
-    channel_binding, so those are translated/stripped here.
-    """
+    """Adapt hosted Postgres URLs for asyncpg."""
     url = settings.DATABASE_URL
     if not url:
         return url
@@ -34,7 +27,7 @@ def database_url() -> str:
     query = dict(parse_qsl(parts.query, keep_blank_values=True))
 
     ssl_mode = query.pop("sslmode", None)
-    query.pop("channel_binding", None)  # libpq only, asyncpg rejects it
+    query.pop("channel_binding", None)  # asyncpg rejects this libpq option
     query.pop("pgbouncer", None)
 
     host = (parts.hostname or "").lower()
@@ -48,8 +41,7 @@ def database_url() -> str:
         elif not is_local:
             query["ssl"] = "require"
 
-    # Neon's PgBouncer pooler runs in transaction mode, which breaks asyncpg's
-    # prepared statement cache, so disable the cache when the pooler is used.
+    # Turn off asyncpg's statement cache when connecting through Neon's pooler.
     if "-pooler" in host:
         query.setdefault("statement_cache_size", "0")
 
@@ -58,7 +50,7 @@ def database_url() -> str:
 
 engine = create_async_engine(
     database_url(),
-    echo=settings.debug_enabled,
+    hide_parameters=True,
     pool_pre_ping=True,
     pool_recycle=300,
     pool_size=settings.DB_POOL_SIZE,
@@ -85,15 +77,7 @@ async def get_db() -> AsyncSession:
             await session.close()
 
 
-# Columns that were added after the first release.
-#
-# Base.metadata.create_all() only creates missing *tables*: it never adds a
-# column to a table that already exists. So a database created before these
-# fields appeared kept the old shape, and every SELECT on users failed with
-# UndefinedColumn - surfaced as a blanket 503 "Database temporarily
-# unavailable". Free Render instances have no shell to run alembic, so the
-# additive migrations are applied here. "IF NOT EXISTS" makes each one a no-op
-# once the column is in place.
+# create_all leaves existing tables alone, so older databases need these columns added separately.
 ADDITIVE_COLUMNS = (
     ("users", "bio", "VARCHAR(1000)"),
     ("users", "theme", "VARCHAR(10) NOT NULL DEFAULT 'system'"),
@@ -110,10 +94,7 @@ async def init_db():
                     text(f'ALTER TABLE "{table}" ADD COLUMN IF NOT EXISTS "{column}" {ddl}')
                 )
             except Exception as exc:
-                # Never stop the boot for this: /health/ready reports the real
-                # state, and a genuinely unreachable database is already logged
-                # by the caller.
-                logger.warning("Could not ensure %s.%s exists: %s", table, column, exc)
+                logger.warning("Could not ensure %s.%s exists: %s", table, column, type(exc).__name__)
 
 
 async def ping_db() -> bool:

@@ -62,9 +62,7 @@ async def update_project(
     db: AsyncSession = Depends(get_db)
 ):
     service = ProjectService(db)
-    project = await service.update_project(project_id, current_user.id, data)
-    if str(project.team_id) != str(team_id):
-        raise HTTPException(status_code=404, detail="Project not found in this team")
+    project = await service.update_project(project_id, current_user.id, data, team_id=team_id)
     return ProjectResponse.model_validate(project)
 
 

@@ -2,6 +2,10 @@ from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 import uuid
 from typing import Optional
+from datetime import datetime, timedelta, timezone
+from sqlalchemy import func, select
+from app.models.task import Task
+from app.models.team import TeamMember
 from app.schemas.task import (
     TaskCreate,
     TaskUpdate,
@@ -9,6 +13,7 @@ from app.schemas.task import (
     TaskAssign,
     TaskResponse,
     TaskDetailResponse,
+    MyTasksResponse,
 )
 from app.schemas.ai import TaskPriorityRequest, TaskPriorityResponse
 from app.services.task import TaskService
@@ -96,7 +101,35 @@ async def get_task(
     return _task_detail(task)
 
 
-# The task page only knows the task id, so expose a flat lookup as well.
+@direct_router.get("/mine", response_model=MyTasksResponse)
+async def my_tasks(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    active = Task.status != "done"
+    scope = (Task.assignee_id == current_user.id, TeamMember.user_id == current_user.id)
+
+    def assigned(statement):
+        return statement.select_from(Task).join(Project).join(
+            TeamMember, TeamMember.team_id == Project.team_id
+        ).where(*scope)
+
+    stats = (await db.execute(assigned(select(
+        func.count().label("total"),
+        func.count().filter(Task.status == "in_progress").label("in_progress"),
+        func.count().filter(Task.status == "done").label("done"),
+        func.count().filter(active, Task.due_date < now).label("overdue"),
+        func.count().filter(active, Task.due_date >= now,
+                            Task.due_date < now + timedelta(days=7)).label("due_soon"),
+    )))).mappings().one()
+    upcoming = await db.scalars(assigned(select(Task)).where(active).order_by(
+        Task.due_date.asc().nulls_last(), Task.created_at.desc(), Task.id
+    ).limit(10))
+    return MyTasksResponse(**stats, tasks=list(upcoming))
+
+
+# The task detail page can use this route with just a task ID.
 @direct_router.get("/{task_id}", response_model=TaskDetailResponse)
 async def get_task_by_id(
     task_id: uuid.UUID,
@@ -169,6 +202,7 @@ def _task_detail(task) -> TaskDetailResponse:
     return TaskDetailResponse(
         id=task.id,
         project_id=task.project_id,
+        team_id=task.project.team_id,
         title=task.title,
         description=task.description,
         status=task.status,
@@ -198,9 +232,7 @@ async def update_task(
     db: AsyncSession = Depends(get_db)
 ):
     service = TaskService(db)
-    task = await service.update_task(task_id, current_user.id, data)
-    if str(task.project_id) != str(project_id):
-        raise HTTPException(status_code=404, detail="Task not found in this project")
+    task = await service.update_task(task_id, current_user.id, data, project_id=project_id)
 
     team_id = await _team_id_for(db, project_id)
     if team_id:
@@ -221,9 +253,7 @@ async def move_task(
     db: AsyncSession = Depends(get_db)
 ):
     service = TaskService(db)
-    task = await service.move_task(task_id, current_user.id, data)
-    if str(task.project_id) != str(project_id):
-        raise HTTPException(status_code=404, detail="Task not found in this project")
+    task = await service.move_task(task_id, current_user.id, data, project_id=project_id)
 
     team_id = await _team_id_for(db, project_id)
     if team_id:
@@ -252,9 +282,7 @@ async def assign_task(
     db: AsyncSession = Depends(get_db)
 ):
     service = TaskService(db)
-    task = await service.assign_task(task_id, current_user.id, data)
-    if str(task.project_id) != str(project_id):
-        raise HTTPException(status_code=404, detail="Task not found in this project")
+    task = await service.assign_task(task_id, current_user.id, data, project_id=project_id)
 
     team_id = await _team_id_for(db, project_id)
     if team_id:
@@ -280,11 +308,10 @@ async def get_task_priority(
     ai_service = AIService()
     try:
         request = TaskPriorityRequest(
-            task_title=task.title,
-            task_description=task.description,
+            task_title="Task",
             due_date=task.due_date.isoformat() if task.due_date else None,
-            assignee_workload=0,  # Could calculate from other tasks
-            project_velocity=0.0  # Could calculate from completed tasks
+            assignee_workload=0,
+            project_velocity=0.0
         )
         response = await ai_service.score_task_priority(request)
     finally:

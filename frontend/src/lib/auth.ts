@@ -4,12 +4,9 @@ import Google from 'next-auth/providers/google'
 import GitHub from 'next-auth/providers/github'
 import { JWT } from 'next-auth/jwt'
 
+// From inside Docker, reach the backend at its internal service URL.
 const API_URL = process.env.BACKEND_INTERNAL_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
-/**
- * NextAuth's callbacks run on the server, so they must reach the backend by its
- * service name inside Docker (`http://backend:8000`), not `localhost`.
- */
 function userIdFromAccessToken(token?: string): string | undefined {
   if (!token) return undefined
   try {
@@ -32,11 +29,6 @@ function accessTokenExpiresAt(token?: string): number | null {
   }
 }
 
-/**
- * The API runs on a free Render instance that sleeps when idle. Waking it takes
- * up to a minute, so retry once with a generous timeout instead of letting the
- * whole sign-in fail the first time somebody logs in after a quiet spell.
- */
 async function fetchBackend(
   path: string,
   init: RequestInit,
@@ -57,11 +49,7 @@ async function fetchBackend(
   throw lastError instanceof Error ? lastError : new Error('Backend unreachable')
 }
 
-/**
- * The backend revokes the old refresh token as soon as it hands out a new one,
- * so two session reads that refresh at the same moment would make the second
- * one fail and quietly sign the user out. Share a single request per token.
- */
+// Share one refresh request when multiple session reads need a new token.
 const refreshesInFlight = new Map<string, Promise<JWT>>()
 
 async function refreshAccessToken(token: JWT): Promise<JWT> {
@@ -80,9 +68,7 @@ async function refreshAccessToken(token: JWT): Promise<JWT> {
       }, 1, 10_000)
 
       if (!response.ok) {
-        // A 429 or a backend hiccup says nothing about the user's session.
-        // Remember the attempt so the next session read waits instead of
-        // hammering the endpoint into a permanent rate limit.
+        // Give the backend time to recover before retrying.
         const transient = response.status === 429 || response.status >= 500
         return {
           ...token,
@@ -110,44 +96,6 @@ async function refreshAccessToken(token: JWT): Promise<JWT> {
   return request
 }
 
-/**
- * Auth.js collapses every unexpected exception into a generic "Configuration"
- * error, which says nothing about what actually broke. Describe the exception
- * (and its nested causes) so the API route can forward it to our diagnostics
- * endpoint instead of us having to guess.
- */
-function describeError(value: unknown, depth = 0): Record<string, unknown> {
-  if (!value || depth > 4) return {}
-
-  if (value instanceof Error) {
-    const extra = value as Error & { type?: string; code?: string; status?: number }
-    const described: Record<string, unknown> = {
-      name: value.name,
-      message: value.message,
-    }
-    if (extra.type) described.type = extra.type
-    if (extra.code) described.code = extra.code
-    if (extra.status) described.status = extra.status
-    if (value.cause) described.cause = describeError(value.cause, depth + 1)
-    return described
-  }
-
-  if (typeof value === 'object') {
-    const described: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      described[key] =
-        item instanceof Error || (item && typeof item === 'object')
-          ? describeError(item, depth + 1)
-          : item
-    }
-    return described
-  }
-
-  return { value: String(value) }
-}
-
-type AuthErrorSlot = { __teampulseAuthError?: Record<string, unknown> }
-
 export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: [
     Credentials({
@@ -172,8 +120,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
         const data = await response.json()
 
-        // Pull the profile so the navbar shows the real name/avatar instead of
-        // the email address.
         let profile: { full_name?: string; avatar_url?: string | null } = {}
         try {
           const meResponse = await fetchBackend('/api/v1/auth/me', {
@@ -185,7 +131,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             profile = me.user ?? {}
           }
         } catch {
-          // Keep the login working even if this extra call fails.
+          // Keep the user signed in if the optional profile lookup fails.
         }
 
         return {
@@ -200,21 +146,16 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         }
       },
     }),
-    Google({
+    ...(process.env.OAUTH_BRIDGE_SECRET && process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET ? [Google({
       clientId: process.env.GOOGLE_CLIENT_ID,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-    }),
-    GitHub({
+    })] : []),
+    ...(process.env.OAUTH_BRIDGE_SECRET && process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET ? [GitHub({
       clientId: process.env.GITHUB_CLIENT_ID,
       clientSecret: process.env.GITHUB_CLIENT_SECRET,
-      // GitHub now returns `iss=https://github.com/login/oauth` on the OAuth
-      // callback. The @auth/core release we pin still declares the old
-      // placeholder issuer (`https://authjs.dev`), so the callback dies with
-      // `unexpected "iss" (issuer) response parameter value`. Current releases
-      // of @auth/core use exactly this value; setting it here is the same fix
-      // without a risky beta upgrade.
+      // Match the issuer GitHub sends in its OAuth callback.
       issuer: 'https://github.com/login/oauth',
-    }),
+    })] : []),
   ],
   callbacks: {
     async jwt({ token, user, account, trigger, session }) {
@@ -228,7 +169,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         token.picture = token.avatar_url as string | null
       }
 
-      // useSession().update({ full_name, avatar_url }) after a profile edit.
       if (trigger === 'update' && session) {
         if (typeof session.full_name === 'string' && session.full_name.trim()) {
           token.full_name = session.full_name
@@ -244,13 +184,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         try {
           const response = await fetchBackend(`/api/v1/auth/oauth/${account.provider}`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'X-OAuth-Bridge': process.env.OAUTH_BRIDGE_SECRET || '',
+            },
             body: JSON.stringify({
               provider: account.provider,
               provider_user_id: account.providerAccountId,
-              // GitHub hides the email unless the user made it public or the
-              // app has the "Email addresses" permission. The API requires one,
-              // so fall back to GitHub's stable noreply address for this id.
+              // Fall back to GitHub's noreply address when no email is available.
               email:
                 user?.email ??
                 token.email ??
@@ -266,22 +207,16 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             token.refreshToken = data.refresh_token
             token.id = userIdFromAccessToken(data.access_token) ?? token.id
           } else {
-            // Keep the user signed in with the provider, but API calls will fail
-            // loudly instead of silently pretending we have a backend session.
             console.error('Backend OAuth exchange failed:', response.status)
             token.error = 'BackendOAuthFailed'
           }
-        } catch (error) {
-          // Throwing here would bounce the user back to /login with a generic
-          // "an error occurred"; keep the session and let the UI explain.
-          console.error('Backend OAuth exchange did not complete:', error)
+        } catch {
+          console.error('Backend OAuth exchange did not complete')
           token.error = 'BackendOAuthFailed'
         }
       }
 
-      // Access tokens live for 15 minutes, so grab a new one before it expires.
-      // If the last attempt failed, wait a few seconds first: retrying on every
-      // session read is how the endpoint used to end up rate limited forever.
+      // Refresh before the token expires, with a short pause between failed attempts.
       const expiresAt = accessTokenExpiresAt(token.accessToken as string | undefined)
       const lastAttempt = typeof token.refreshFailedAt === 'number' ? token.refreshFailedAt : 0
       const backingOff = Date.now() - lastAttempt < 5_000
@@ -293,16 +228,27 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     },
     async session({ session, token }) {
       session.accessToken = token.accessToken as string
-      session.refreshToken = token.refreshToken as string
       session.user.id = token.id as string
       session.user.full_name = (token.full_name as string | undefined) ?? session.user.name ?? null
       session.user.avatar_url = (token.avatar_url as string | null | undefined) ?? null
       session.user.name = session.user.full_name
       session.user.image = session.user.avatar_url
-      // Surfaced so the UI can explain a failed backend handshake instead of
-      // showing empty pages after an otherwise successful OAuth login.
       session.error = token.error as string | undefined
       return session
+    },
+  },
+  events: {
+    async signOut(message) {
+      if (!('token' in message) || !message.token?.refreshToken) return
+      try {
+        await fetchBackend('/api/v1/auth/logout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: message.token.refreshToken }),
+        }, 1, 2_000)
+      } catch {
+        console.warn('Backend logout did not complete')
+      }
     },
   },
   pages: {
@@ -316,12 +262,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   secret: process.env.NEXTAUTH_SECRET,
   logger: {
     error(error) {
-      // Same-process hand-off: the auth route reads this right after the
-      // handler returns and posts it to the API diagnostics endpoint.
-      ;(globalThis as AuthErrorSlot).__teampulseAuthError = describeError(error)
+      console.error('Auth.js error', error.name)
     },
+    warn(code) {
+      console.warn('Auth.js warning', code)
+    },
+    debug() {},
   },
-  // Vercel and most reverse proxies forward the host header, which NextAuth
-  // rejects unless we trust it.
+  // Allow the proxy's forwarded host so Auth.js can build callback URLs.
   trustHost: true,
 })

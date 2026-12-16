@@ -31,8 +31,7 @@ export default function TeamDetailPage() {
 
   const { data: team, isLoading } = useQuery({
     queryKey: ['teams', teamId],
-    // Links use the slug because it reads better in the address bar, but the
-    // API wants the team id, so look the team up first.
+    // Resolve old links that use a slug to the ID the API expects.
     queryFn: async () => {
       const teams = await teamsApi.list()
       const match = teams.find((t) => t.id === teamId || t.slug === teamId)

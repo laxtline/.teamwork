@@ -1,13 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 import uuid
-from datetime import datetime, timezone
+from datetime import date as CalendarDate, datetime, time, timedelta, timezone
 from app.schemas.ai import (
     StandupSummaryRequest,
     StandupSummaryResponse,
     TaskPriorityRequest,
     TaskPriorityResponse,
-    ProjectInsightsRequest,
     ProjectInsightsResponse,
     ProjectSummaryRequest,
 )
@@ -16,8 +15,6 @@ from app.services.task import TaskService
 from app.services.activity import ActivityService
 from app.dependencies.auth import get_current_user, get_db
 from app.models.user import User
-from app.models.task import Task
-from app.models.project import Project
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -58,7 +55,6 @@ async def get_project_insights(
 ):
     task_service = TaskService(db)
     tasks = await task_service.get_project_tasks(project_id, current_user.id)
-    project = await db.get(Project, project_id)
 
     status_counts: dict[str, int] = {}
     for task in tasks:
@@ -81,13 +77,13 @@ async def get_project_insights(
     )
 
     summary_request = ProjectSummaryRequest(
-        project_name=project.name if project else "This project",
+        project_name="This project",
         total_tasks=len(tasks),
         status_counts=status_counts,
         total_points=total_points,
         done_points=done_points,
         overdue=overdue,
-        workload=sorted(workload.values(), key=lambda item: item["tasks"], reverse=True),
+        workload=[],
     )
 
     ai_service = AIService()
@@ -101,37 +97,29 @@ async def get_project_insights(
             {"status": name, "count": count} for name, count in status_counts.items()
         ],
         workload_distribution=list(workload.values()),
-        ai_summary=ai_summary,
+        ai_summary=ai_summary.summary,
+        summary_source=ai_summary.source,
     )
 
 
 @router.post("/my-standup", response_model=StandupSummaryResponse)
 async def get_my_standup(
-    date: str,
+    date: CalendarDate,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     activity_service = ActivityService(db)
-    activities = await activity_service.get_user_activities(current_user.id, limit=50)
+    start = datetime.combine(date, time.min, tzinfo=timezone.utc)
+    activities = await activity_service.get_user_activities(current_user.id, start, start + timedelta(days=1))
 
-    formatted_activities = []
-    for a in activities:
-        new_value = a.new_value or {}
-        old_value = a.old_value or {}
-        formatted_activities.append({
-            "action": a.action,
-            "task_title": new_value.get("title") or old_value.get("title") or "Unknown",
-            "task_status": new_value.get("status") or old_value.get("status") or "unknown",
-            "timestamp": a.created_at.strftime("%H:%M"),
-            "user_name": a.user.full_name if a.user else "Unknown"
-        })
+    formatted_activities = [{"action": activity.action} for activity in activities]
 
     ai_service = AIService()
     try:
         request = StandupSummaryRequest(
-            user_name=current_user.full_name,
+            user_name="Team member",
             activities=formatted_activities,
-            date=date
+            date=date.isoformat()
         )
         response = await ai_service.generate_standup_summary(request)
     finally:

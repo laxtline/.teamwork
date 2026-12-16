@@ -18,19 +18,17 @@ logger = logging.getLogger("teampulse")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # A cold or briefly unreachable database must not kill the boot: Render would
-    # restart the container in a loop and the deploy would be marked as failed.
-    # /health/ready reports the real state instead.
+    # Keep the API running if database setup fails. The readiness check tests connectivity.
     try:
         await init_db()
         logger.info("Database schema is ready")
     except Exception as exc:
-        logger.error("Database initialisation failed: %s", exc)
+        logger.error("Database initialisation failed: %s", type(exc).__name__)
 
     try:
         await manager.initialize()
     except Exception as exc:
-        logger.error("Realtime manager failed to start: %s", exc)
+        logger.error("Realtime manager failed to start: %s", type(exc).__name__)
 
     yield
 
@@ -85,7 +83,7 @@ async def liveness():
 
 @app.get("/health/ready")
 async def readiness():
-    """Deep check: database + Redis. Used by Render and the Docker healthcheck."""
+    """Check that Postgres and Redis are reachable."""
     database_ok = await ping_db()
 
     redis_ok = False
@@ -93,7 +91,7 @@ async def readiness():
         client = await get_redis()
         redis_ok = bool(await client.ping())
     except Exception as exc:
-        logger.warning("Redis ping failed: %s", exc)
+        logger.warning("Redis ping failed: %s", type(exc).__name__)
 
     healthy = database_ok and redis_ok
     return JSONResponse(

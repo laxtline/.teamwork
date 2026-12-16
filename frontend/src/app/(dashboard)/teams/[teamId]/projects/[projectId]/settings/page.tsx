@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { projectsApi } from '@/lib/api'
@@ -18,8 +18,8 @@ export default function ProjectSettingsPage() {
   const router = useRouter()
   const queryClient = useQueryClient()
 
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
+  const [nameDraft, setName] = useState<string>()
+  const [descriptionDraft, setDescription] = useState<string>()
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -29,12 +29,8 @@ export default function ProjectSettingsPage() {
     enabled: !!projectId,
   })
 
-  useEffect(() => {
-    if (project) {
-      setName(project.name)
-      setDescription(project.description || '')
-    }
-  }, [project])
+  const name = nameDraft ?? project?.name ?? ''
+  const description = descriptionDraft ?? project?.description ?? ''
 
   const updateMutation = useMutation({
     mutationFn: () => projectsApi.update(teamId, projectId, { name, description }),

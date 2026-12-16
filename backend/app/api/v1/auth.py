@@ -1,3 +1,4 @@
+from secrets import compare_digest
 from fastapi import APIRouter, Depends, HTTPException, status, Response, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,7 +31,7 @@ def set_auth_cookies(response: Response, access_token: str, refresh_token: str):
         key="access_token",
         value=access_token,
         httponly=True,
-        secure=settings.ENVIRONMENT == "production",
+        secure=settings.is_production,
         samesite="lax",
         max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         path="/"
@@ -39,7 +40,7 @@ def set_auth_cookies(response: Response, access_token: str, refresh_token: str):
         key="refresh_token",
         value=refresh_token,
         httponly=True,
-        secure=settings.ENVIRONMENT == "production",
+        secure=settings.is_production,
         samesite="lax",
         max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
         path="/"
@@ -47,8 +48,8 @@ def set_auth_cookies(response: Response, access_token: str, refresh_token: str):
 
 
 def clear_auth_cookies(response: Response):
-    response.delete_cookie(key="access_token", path="/", httponly=True, secure=settings.ENVIRONMENT == "production", samesite="lax")
-    response.delete_cookie(key="refresh_token", path="/", httponly=True, secure=settings.ENVIRONMENT == "production", samesite="lax")
+    response.delete_cookie(key="access_token", path="/", httponly=True, secure=settings.is_production, samesite="lax")
+    response.delete_cookie(key="refresh_token", path="/", httponly=True, secure=settings.is_production, samesite="lax")
 
 
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED,
@@ -64,9 +65,7 @@ async def register(data: RegisterRequest, response: Response, db: AsyncSession =
 
 @router.post("/login", response_model=TokenResponse)
 async def login(data: LoginRequest, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
-    # Keyed on the email, not the IP: two calls happen per sign-in (the browser
-    # sets cookies, then NextAuth re-checks server-side) and they both look like
-    # the same address once we're behind Docker or a reverse proxy.
+    # Rate-limit each email separately so users behind the same proxy don't share a limit.
     await rate_limit_dependency(
         request, max_requests=10, window_seconds=300, key=f"auth:login:{data.email.lower()}"
     )
@@ -81,7 +80,7 @@ async def login(data: LoginRequest, request: Request, response: Response, db: As
 async def refresh_token(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
     refresh_token = request.cookies.get("refresh_token")
     if not refresh_token:
-        # OAuth sessions keep their tokens in NextAuth, not in a backend cookie.
+        # NextAuth sends its refresh token in the request body.
         try:
             body = await request.json()
             refresh_token = body.get("refresh_token")
@@ -97,8 +96,8 @@ async def refresh_token(request: Request, response: Response, db: AsyncSession =
 
 
 @router.post("/logout")
-async def logout(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
-    refresh_token = request.cookies.get("refresh_token")
+async def logout(request: Request, response: Response, data: RefreshRequest | None = None, db: AsyncSession = Depends(get_db)):
+    refresh_token = data.refresh_token if data else request.cookies.get("refresh_token")
     if refresh_token:
         auth_service = AuthService(db)
         await auth_service.logout(refresh_token)
@@ -150,8 +149,7 @@ async def update_profile(
 ):
     if data.full_name is not None:
         current_user.full_name = data.full_name.strip()
-    # An empty string from the form means "remove my custom avatar" so the UI
-    # falls back to Gravatar/initials; None means "leave it alone".
+    # An empty string removes the avatar. None keeps the current one.
     if data.avatar_url is not None:
         cleaned = data.avatar_url.strip()
         current_user.avatar_url = cleaned or None
@@ -188,14 +186,14 @@ async def change_password(
 @router.post("/forgot-password",
              dependencies=[rate_limit(max_requests=3, window_seconds=3600, key_prefix="auth:forgot")])
 async def forgot_password(data: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)):
-    # In production, send reset email
+    # This endpoint returns a generic response until reset email delivery is implemented.
     return {"message": "If the email exists, a reset link has been sent"}
 
 
 @router.post("/reset-password",
              dependencies=[rate_limit(max_requests=3, window_seconds=3600, key_prefix="auth:reset")])
 async def reset_password(data: ResetPasswordRequest, db: AsyncSession = Depends(get_db)):
-    # In production, verify token and reset password
+    # Token validation and password updates still need to be implemented.
     return {"message": "Password has been reset"}
 
 
@@ -205,13 +203,15 @@ async def oauth_login(
     provider: str,
     data: OAuthLoginRequest,
     response: Response,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    """Called by the frontend after Google/GitHub login succeeds.
-
-    NextAuth already talked to the provider, so we get the profile instead of an
-    authorization code and just find or create the matching local user.
-    """
+    """Exchange a verified provider login for a TeamPulse session."""
+    bridge_secret = settings.OAUTH_BRIDGE_SECRET
+    if not bridge_secret:
+        raise HTTPException(status_code=404, detail="OAuth is disabled")
+    if not compare_digest(request.headers.get("X-OAuth-Bridge", "").encode(), bridge_secret.encode()):
+        raise HTTPException(status_code=401, detail="OAuth verification required")
     if provider not in ("google", "github"):
         raise HTTPException(status_code=400, detail="Invalid provider")
 

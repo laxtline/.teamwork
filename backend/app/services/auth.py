@@ -1,5 +1,6 @@
 from datetime import datetime, timezone, timedelta
 from typing import Optional
+from fastapi import HTTPException
 import uuid
 import hashlib
 import secrets
@@ -42,10 +43,10 @@ class AuthService:
         user = result.scalar_one_or_none()
 
         if not user or not user.password_hash or not verify_password(data.password, user.password_hash):
-            raise ValidationError("Invalid email or password")
+            raise HTTPException(status_code=401, detail="Invalid email or password")
 
         if not user.is_active:
-            raise ValidationError("Account is deactivated")
+            raise HTTPException(status_code=401, detail="Invalid email or password")
 
         access_token, refresh_token = create_token_pair(
             str(user.id), None, "member"
@@ -58,26 +59,25 @@ class AuthService:
         try:
             payload = verify_refresh_token(refresh_token)
         except Exception:
-            raise ValidationError("Invalid refresh token")
+            raise HTTPException(status_code=401, detail="Invalid refresh token")
 
         user_id = uuid.UUID(payload["sub"])
 
+        incoming_hash = hashlib.sha256(refresh_token.encode()).hexdigest()
         result = await self.db.execute(
             select(RefreshToken)
             .where(
+                RefreshToken.token_hash == incoming_hash,
                 RefreshToken.user_id == user_id,
                 RefreshToken.revoked == False,
                 RefreshToken.expires_at > datetime.now(timezone.utc)
             )
-            .order_by(RefreshToken.expires_at.desc())
-            .limit(1)
+            .with_for_update()
         )
         stored = result.scalars().first()
 
-        # Tokens are stored as a sha256 hash, so compare hashes directly.
-        incoming_hash = hashlib.sha256(refresh_token.encode()).hexdigest()
-        if not stored or not secrets.compare_digest(incoming_hash, stored.token_hash):
-            raise ValidationError("Invalid or expired refresh token")
+        if not stored:
+            raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
 
         stored.revoked = True
         await self.db.flush()
@@ -103,6 +103,7 @@ class AuthService:
         user_id = uuid.UUID(payload["sub"])
         result = await self.db.execute(
             select(RefreshToken).where(
+                RefreshToken.token_hash == hashlib.sha256(refresh_token.encode()).hexdigest(),
                 RefreshToken.user_id == user_id,
                 RefreshToken.revoked == False
             )
@@ -188,10 +189,7 @@ class AuthService:
         user = user_result.scalar_one_or_none()
 
         if user:
-            await self.link_oauth_account(
-                user.id, provider, provider_user_id, access_token, refresh_token, expires_at
-            )
-            return user
+            raise HTTPException(status_code=409, detail="Use your original sign-in method")
 
         user = User(
             email=email,

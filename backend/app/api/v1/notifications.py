@@ -24,7 +24,6 @@ async def get_notification_preferences(
     prefs = result.scalar_one_or_none()
 
     if not prefs:
-        # Return defaults
         return NotificationPreferenceResponse(
             user_id=current_user.id,
             email_enabled=True,

@@ -17,9 +17,7 @@ export default function DashboardLayout({
   const router = useRouter()
   const sidebarOpen = useUIStore((state) => state.sidebarOpen)
 
-  // `redirect()` from next/navigation only works on the server. Calling it
-  // during a client render threw an error and left the page blank the moment a
-  // logout cleared the session, so nudge the router from an effect instead.
+  // Wait for the session check before sending anyone to the login page.
   useEffect(() => {
     if (status === 'unauthenticated') {
       router.replace('/login')
@@ -38,11 +36,7 @@ export default function DashboardLayout({
     <div className="min-h-screen bg-surface-50 dark:bg-surface-950">
       <Sidebar />
       <Navbar />
-      {/*
-        The sidebar is position:fixed, so it is out of the document flow. The
-        left padding here has to match its width exactly, otherwise content
-        starts an extra sidebar-width to the right (the gap bug on desktop).
-      */}
+      {/* Match the desktop padding to the fixed sidebar's width. */}
       <main
         className={cn(
           'min-h-screen pt-16 transition-[padding] duration-200',

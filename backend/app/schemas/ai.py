@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Literal, Optional
 from datetime import datetime
 
 
@@ -10,7 +10,8 @@ class StandupSummaryRequest(BaseModel):
 
 
 class StandupSummaryResponse(BaseModel):
-    summary: str
+    summary: str = Field(min_length=1, max_length=1500)
+    source: Literal['ai', 'rules']
     priorities: list[str]
 
 
@@ -36,6 +37,7 @@ class ProjectInsightsResponse(BaseModel):
     velocity_trend: list[dict]
     workload_distribution: list[dict]
     ai_summary: str
+    summary_source: Literal['ai', 'rules']
 
 
 class ProjectSummaryRequest(BaseModel):

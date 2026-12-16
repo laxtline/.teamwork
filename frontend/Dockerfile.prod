@@ -1,42 +1,28 @@
-# Production Dockerfile for Frontend
-FROM node:20-alpine as builder
+FROM node:24-alpine as builder
 
-# Set working directory
 WORKDIR /app
 
-# Install dependencies
 COPY package*.json ./
 RUN npm ci
 
-# Copy source code
 COPY . .
 
-# Build application
 RUN npm run build
 
-# Production stage
-FROM node:20-alpine as runner
+FROM node:24-alpine as runner
 
-# Create non-root user
 RUN addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001
 
-# Set working directory
 WORKDIR /app
 
-# Copy built application
-COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
-# Switch to non-root user
 USER nextjs
 
-# Expose port
 EXPOSE 3000
 
-# Environment variables
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
-# Start server
 CMD ["node", "server.js"]

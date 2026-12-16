@@ -2,8 +2,8 @@ node_modules/
 .next/
 out/
 .env
-.env.local
-.env.production
 npm-debug.log*
 Dockerfile*
 .dockerignore
+.env.*
+!.env.example

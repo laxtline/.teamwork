@@ -26,7 +26,6 @@ class User(Base):
         onupdate=lambda: datetime.now(timezone.utc)
     )
 
-    # Relationships
     oauth_accounts: Mapped[list["OAuthAccount"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     owned_teams: Mapped[list["Team"]] = relationship(back_populates="owner")
     team_memberships: Mapped[list["TeamMember"]] = relationship(back_populates="user", cascade="all, delete-orphan")

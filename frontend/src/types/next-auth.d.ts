@@ -1,8 +1,7 @@
 import 'next-auth'
 import 'next-auth/jwt'
 
-// next-auth v5 re-exports Session/User from @auth/core, so the extra fields are
-// declared on that module instead of the next-auth one.
+// Extend the Session and User types where Auth.js defines them.
 declare module '@auth/core/types' {
   interface User {
     full_name?: string | null

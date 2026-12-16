@@ -2,9 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
 interface UIState {
-  // Desktop: collapse the sidebar down to icons. Mobile: whether the drawer is
-  // open. They are separate so resizing the window doesn't leave the drawer
-  // hanging open.
+  // Keep the desktop sidebar and mobile drawer from toggling each other.
   sidebarOpen: boolean
   toggleSidebar: () => void
   setSidebarOpen: (open: boolean) => void
@@ -45,8 +43,7 @@ export const useUIStore = create<UIState>()(
     }),
     {
       name: 'ui-store',
-      // Theme lives in next-themes, not here. Persisting it twice used to make
-      // the toggle and the Appearance tab disagree on which theme was active.
+      // next-themes stores the theme, so this store only persists the sidebar preference.
       partialize: (state) => ({ sidebarOpen: state.sidebarOpen }),
     }
   )

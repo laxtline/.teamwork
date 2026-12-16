@@ -6,11 +6,7 @@ import { useTheme } from 'next-themes'
 import { useQuery } from '@tanstack/react-query'
 import { authApi } from '@/lib/api'
 
-/**
- * The theme lives on the user record so a new browser or laptop opens in the
- * same colours. next-themes keeps its own localStorage copy for instant paint;
- * this just lines the two up once the account loads.
- */
+// Use the browser's saved theme while the account preference loads.
 export function ThemeSync() {
   const { status } = useSession()
   const { setTheme } = useTheme()

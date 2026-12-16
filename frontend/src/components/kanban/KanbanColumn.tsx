@@ -1,83 +1,38 @@
 'use client'
 
-import { useState } from 'react'
-import { cn } from '@/lib/utils'
-import { Plus, GripVertical } from 'lucide-react'
 import { KanbanCard } from './KanbanCard'
 import { Task, TaskStatus } from '@/types'
-import { useDroppable } from '@dnd-kit/core'
-import { Button } from '@/components/ui/Button'
 
 interface KanbanColumnProps {
   status: TaskStatus
   title: string
   tasks: Task[]
-  onTaskMove: (taskId: string, status: TaskStatus, position: number) => void
-  onTaskClick: (task: Task) => void
-  onAddTask: () => void
+  onTaskMove: (taskId: string, status: TaskStatus) => void
+  moving: boolean
+  assigneeNames: Record<string, string>
 }
 
-export function KanbanColumn({ status, title, tasks, onTaskMove, onTaskClick, onAddTask }: KanbanColumnProps) {
-  const [isDragOver, setIsDragOver] = useState(false)
-  const { setNodeRef, isOver } = useDroppable({ id: status })
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault()
-    e.dataTransfer.dropEffect = 'move'
-  }
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault()
-    const taskId = e.dataTransfer.getData('taskId')
-    const sourceStatus = e.dataTransfer.getData('sourceStatus')
-    const sourceIndex = parseInt(e.dataTransfer.getData('sourceIndex'), 10)
-
-    if (taskId && sourceStatus) {
-      const targetIndex = tasks.length
-      onTaskMove(taskId, status, targetIndex * 10)
-    }
-  }
-
+export function KanbanColumn({ status, title, tasks, onTaskMove, moving, assigneeNames }: KanbanColumnProps) {
   return (
-    <div
-      ref={setNodeRef}
-      onDragOver={handleDragOver}
-      onDrop={handleDrop}
-      className={cn(
-        'kanban-column flex flex-col min-h-[500px]',
-        isOver && 'bg-primary-50/50 dark:bg-primary-900/10 ring-2 ring-primary-500/50'
+    <section data-testid="kanban-column" aria-label={title}
+      className="flex min-h-60 w-60 shrink-0 flex-col rounded-lg border border-border bg-surface-50 dark:bg-surface-900"
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => {
+        event.preventDefault()
+        const taskId = event.dataTransfer.getData('application/teampulse-task')
+        if (taskId) onTaskMove(taskId, status)
+      }}>
+      <header className="flex items-center justify-between border-b border-border px-3 py-2">
+        <h2 className="text-sm font-semibold">{title}</h2>
+        <span className="text-sm tabular-nums text-surface-600 dark:text-surface-400">{tasks.length}</span>
+      </header>
+      {tasks.length === 0 ? (
+        <p className="p-3 text-sm text-surface-600 dark:text-surface-400">No tasks</p>
+      ) : (
+        <ul className="max-h-[60vh] space-y-2 overflow-y-auto p-2">
+          {tasks.map((task) => <KanbanCard key={task.id} task={task} assigneeName={assigneeNames[task.assignee_id ?? '']} onTaskMove={onTaskMove} moving={moving} />)}
+        </ul>
       )}
-    >
-      <div className="flex items-center justify-between p-3 border-b border-border">
-        <h3 className="font-semibold text-surface-900 dark:text-surface-100">{title}</h3>
-        <span className="text-sm text-surface-500 dark:text-surface-400">{tasks.length}</span>
-      </div>
-
-      <div
-        className="flex-1 overflow-y-auto p-2 space-y-2"
-        role="list"
-        aria-label={`${title} tasks`}
-      >
-        {tasks.map((task, index) => (
-          <KanbanCard
-            key={task.id}
-            task={task}
-            index={index}
-            sourceStatus={status}
-            onClick={() => onTaskClick(task)}
-          />
-        ))}
-        {tasks.length === 0 && (
-          <div className="h-20 border-2 border-dashed border-border rounded-lg flex items-center justify-center">
-            <span className="text-surface-400 text-sm">Drop tasks here</span>
-          </div>
-        )}
-      </div>
-
-      <Button variant="ghost" size="sm" className="w-full justify-start px-3" onClick={onAddTask}>
-        <Plus className="h-4 w-4 mr-2" />
-        Add task
-      </Button>
-    </div>
+    </section>
   )
 }

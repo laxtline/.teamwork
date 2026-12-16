@@ -17,28 +17,23 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 export const api = axios.create({
   baseURL: `${API_URL}/api/v1`,
   withCredentials: true,
+  timeout: 15_000,
   headers: {
     'Content-Type': 'application/json',
   },
 })
 
-// OAuth logins hold their tokens in the NextAuth session, so every request
-// carries a Bearer header. Cached briefly to avoid a session fetch per call.
-let tokenCache: { value: string | null; refresh: string | null; at: number } = {
+// Cache the token briefly to avoid a session lookup on every API call.
+let tokenCache: { value: string | null; at: number } = {
   value: null,
-  refresh: null,
   at: 0,
 }
 
-/** Call after sign-in/sign-out so the next request doesn't reuse a stale token. */
 export function clearTokenCache() {
-  tokenCache = { value: null, refresh: null, at: 0 }
+  tokenCache = { value: null, at: 0 }
 }
 
-// A page load fires several requests at once. If the access token is stale they
-// all get a 401 together, so share one session fetch between them. NextAuth
-// owns refresh-token rotation; calling the backend directly here would rotate
-// the token behind its back and leave NextAuth holding a revoked copy.
+// Let API calls that get a 401 together wait on one refresh request.
 let refreshInFlight: Promise<string | null> | null = null
 
 async function refreshAccessToken(previousToken?: string): Promise<string | null> {
@@ -50,12 +45,10 @@ async function refreshAccessToken(previousToken?: string): Promise<string | null
 
       tokenCache = {
         value: accessToken,
-        refresh: session?.refreshToken ?? null,
         at: Date.now(),
       }
 
-      // Same token back means NextAuth could not refresh (rate limit, backend
-      // down, revoked session). Don't retry with it.
+      // Retrying with the same token would send the same rejected credentials.
       if (!accessToken || accessToken === previousToken) return null
       return accessToken
     })().finally(() => {
@@ -73,7 +66,6 @@ api.interceptors.request.use(
         const session = await getSession().catch(() => null)
         tokenCache = {
           value: session?.accessToken ?? null,
-          refresh: session?.refreshToken ?? null,
           at: Date.now(),
         }
       }
@@ -92,8 +84,7 @@ api.interceptors.response.use(
     const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean }
 
     if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
-      // Logging out must never trigger a refresh: if it did, a failed refresh
-      // would redirect while the NextAuth cookie stayed alive.
+      // Skip token refresh when signing out.
       const headers = originalRequest.headers as any
       const skipRefresh =
         headers?.get?.('x-skip-auth-refresh') ||
@@ -114,10 +105,7 @@ api.interceptors.response.use(
         return api(originalRequest)
       }
 
-      // No replacement token means NextAuth could not refresh (rate limit,
-      // backend down, revoked token). Bouncing to /login here is what made a
-      // transient 429 feel like a random logout, so only leave when the
-      // session itself is gone.
+      // Check the session before redirecting because a refresh failure can be temporary.
       const session = await getSession().catch(() => null)
       if (
         !session &&
@@ -133,10 +121,6 @@ api.interceptors.response.use(
   }
 )
 
-/**
- * Every API method resolves to the response *payload*, not the axios response
- * object, so callers can use the result directly (e.g. `teams.map(...)`).
- */
 const payload = <T>(request: Promise<AxiosResponse<T>>): Promise<T> =>
   request.then((response) => response.data)
 
@@ -202,6 +186,14 @@ export const projectsApi = {
 }
 
 export const tasksApi = {
+  mine: () => payload<{
+    total: number
+    in_progress: number
+    done: number
+    overdue: number
+    due_soon: number
+    tasks: Task[]
+  }>(api.get('/tasks/mine')),
   list: (projectId: string, params?: {
     status?: string
     assignee_id?: string
@@ -213,9 +205,9 @@ export const tasksApi = {
     description?: string
     status?: string
     priority?: string
-    assignee_id?: string
-    story_points?: number
-    due_date?: string
+    assignee_id?: string | null
+    story_points?: number | null
+    due_date?: string | null
   }) => payload<Task>(api.post(`/projects/${projectId}/tasks`, data)),
   get: (taskId: string) => payload<Task>(api.get(`/tasks/${taskId}`)),
   update: (projectId: string, taskId: string, data: Partial<Task>) =>
@@ -253,7 +245,7 @@ export const aiApi = {
   myStandup: (date: string) =>
     payload<StandupSummary>(api.post('/ai/my-standup', null, { params: { date } })),
   projectInsights: (projectId: string) =>
-    payload<Record<string, unknown>>(api.get(`/ai/insights/${projectId}`)),
+    payload<{ ai_summary: string; summary_source: 'ai' | 'rules' }>(api.get(`/ai/insights/${projectId}`)),
 }
 
 export const notificationsApi = {

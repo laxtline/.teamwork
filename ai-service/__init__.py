@@ -1,1 +1,0 @@
-# TeamPulse AI Service

@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, ReactNode } from 'react'
+import { Fragment, ReactNode, useEffect, useId, useRef } from 'react'
 import { X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -23,6 +23,16 @@ export function Modal({
   size = 'md',
   showCloseButton = true,
 }: ModalProps) {
+  const dialog = useRef<HTMLDivElement>(null)
+  const titleId = useId()
+  const descriptionId = useId()
+  useEffect(() => {
+    if (!isOpen) return
+    const previous = document.activeElement
+    dialog.current?.focus()
+    return () => { if (previous instanceof HTMLElement) previous.focus() }
+  }, [isOpen])
+
   if (!isOpen) return null
 
   const sizes = {
@@ -36,32 +46,55 @@ export function Modal({
   return (
     <Fragment>
       <div
-        className="fixed inset-0 z-50 bg-black/50 animate-fade-in"
+        className="fixed inset-0 z-50 bg-black/50"
         onClick={onClose}
         aria-hidden="true"
       />
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-slide-up">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={onClose}>
         <div
           className={cn(
-            'w-full bg-white dark:bg-surface-900 rounded-lg border border-border shadow-lg',
+            'max-h-[90dvh] w-full overflow-y-auto rounded-lg border border-border bg-card shadow-lg',
             sizes[size]
           )}
+          ref={dialog}
+          tabIndex={-1}
           role="dialog"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              onClose()
+            }
+            if (event.key !== 'Tab') return
+            const focusable = event.currentTarget.querySelectorAll<HTMLElement>(
+              'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled)'
+            )
+            const first = focusable[0]
+            const last = focusable[focusable.length - 1]
+            if (!first) {
+              event.preventDefault()
+            } else if (event.shiftKey && [event.currentTarget, first].includes(document.activeElement as HTMLElement)) {
+              event.preventDefault()
+              last.focus()
+            } else if (!event.shiftKey && document.activeElement === last) {
+              event.preventDefault()
+              first.focus()
+            }
+          }}
           aria-modal="true"
-          aria-labelledby={title ? 'modal-title' : undefined}
-          aria-describedby={description ? 'modal-description' : undefined}
+          aria-labelledby={title ? titleId : undefined}
+          aria-describedby={description ? descriptionId : undefined}
           onClick={(e) => e.stopPropagation()}
         >
           {(title || showCloseButton) && (
             <div className="flex items-start justify-between p-4 border-b border-border">
               <div>
                 {title && (
-                  <h2 id="modal-title" className="text-lg font-semibold text-surface-900 dark:text-surface-100">
+                  <h2 id={titleId} className="text-lg font-semibold text-surface-900 dark:text-surface-100">
                     {title}
                   </h2>
                 )}
                 {description && (
-                  <p id="modal-description" className="mt-1 text-sm text-surface-500 dark:text-surface-400">
+                  <p id={descriptionId} className="mt-1 text-sm text-surface-500 dark:text-surface-400">
                     {description}
                   </p>
                 )}

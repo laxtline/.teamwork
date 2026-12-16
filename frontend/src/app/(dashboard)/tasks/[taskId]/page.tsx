@@ -2,40 +2,23 @@
 
 import { useParams, useRouter } from 'next/navigation'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { tasksApi, commentsApi, aiApi } from '@/lib/api'
+import { tasksApi, commentsApi, teamsApi } from '@/lib/api'
 import { CommentThread } from '@/components/tasks/CommentThread'
 import { ActivityLog } from '@/components/tasks/ActivityLog'
-import { TaskHeader } from '@/components/tasks/TaskHeader'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Badge } from '@/components/ui/Badge'
-import { Modal } from '@/components/ui/Modal'
-import { Input } from '@/components/ui/Input'
+import { TaskModal } from '@/components/kanban/TaskModal'
 import { Dropdown } from '@/components/ui/Dropdown'
 import { Avatar } from '@/components/ui/Avatar'
-import { PriorityIndicator } from '@/components/ai/PriorityIndicator'
-import { ArrowLeft, MoreHorizontal, Edit, Trash2, MessageSquare, Calendar, GitBranch, Zap, Loader2 } from 'lucide-react'
-import { Task, Comment, TaskStatus, TaskPriority, AIPriority } from '@/types'
+import { ArrowLeft, MoreHorizontal, Edit, Trash2, MessageSquare, Calendar, GitBranch } from 'lucide-react'
+import { TASK_STATUSES } from '@/lib/constants'
+import { Task, Comment } from '@/types'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
-import { formatRelativeTime, getStatusColor, getPriorityColor, cn } from '@/lib/utils'
+import { formatRelativeTime, getStatusColor, getPriorityColor, cn, apiErrorMessage } from '@/lib/utils'
 import { useState } from 'react'
 import { useWebSocket } from '@/hooks/useWebSocket'
 import { useSession } from 'next-auth/react'
-
-const STATUS_OPTIONS: { value: TaskStatus; label: string }[] = [
-  { value: 'backlog', label: 'Backlog' },
-  { value: 'todo', label: 'To Do' },
-  { value: 'in_progress', label: 'In Progress' },
-  { value: 'review', label: 'In Review' },
-  { value: 'done', label: 'Done' },
-]
-
-const PRIORITY_OPTIONS: { value: TaskPriority; label: string }[] = [
-  { value: 'low', label: 'Low' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'high', label: 'High' },
-  { value: 'urgent', label: 'Urgent' },
-]
 
 export default function TaskDetailPage() {
   const params = useParams()
@@ -45,12 +28,17 @@ export default function TaskDetailPage() {
   const { data: session } = useSession()
   const [isEditOpen, setIsEditOpen] = useState(false)
   const [newComment, setNewComment] = useState('')
-  const [aiPriority, setAiPriority] = useState<AIPriority | null>(null)
 
   const { data: task, isLoading } = useQuery({
     queryKey: ['tasks', taskId],
     queryFn: () => tasksApi.get(taskId),
     enabled: !!taskId,
+  })
+
+  const team = useQuery({
+    queryKey: ['teams', task?.team_id],
+    queryFn: () => teamsApi.get(task?.team_id ?? ''),
+    enabled: Boolean(isEditOpen && task?.team_id),
   })
 
   const { data: comments } = useQuery({
@@ -62,7 +50,9 @@ export default function TaskDetailPage() {
   const updateTaskMutation = useMutation({
     mutationFn: (data: Partial<Task>) => tasksApi.update(task?.project_id ?? '', taskId, data),
     onSuccess: (updatedTask) => {
-      queryClient.setQueryData(['tasks', taskId], updatedTask)
+      queryClient.invalidateQueries({ queryKey: ['tasks', taskId] })
+      queryClient.invalidateQueries({ queryKey: ['tasks', updatedTask.project_id] })
+      queryClient.invalidateQueries({ queryKey: ['my-tasks'] })
       queryClient.invalidateQueries({ queryKey: ['comments', taskId] })
       setIsEditOpen(false)
     },
@@ -71,6 +61,8 @@ export default function TaskDetailPage() {
   const deleteTaskMutation = useMutation({
     mutationFn: () => tasksApi.delete(task?.project_id ?? '', taskId),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['tasks'] })
+      queryClient.invalidateQueries({ queryKey: ['my-tasks'] })
       router.back()
     },
   })
@@ -79,43 +71,33 @@ export default function TaskDetailPage() {
     mutationFn: (content: string) => commentsApi.create(taskId, { content }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['comments', taskId] })
+      queryClient.invalidateQueries({ queryKey: ['tasks', taskId] })
       setNewComment('')
     },
   })
 
-  const generateAIPriorityMutation = useMutation({
-    mutationFn: () =>
-      aiApi.taskPriority({
-        task_title: task?.title || '',
-        task_description: task?.description || undefined,
-        due_date: task?.due_date || undefined,
-        assignee_workload: 0,
-        project_velocity: 0,
-      }),
-    onSuccess: (result) => {
-      setAiPriority(result)
-    },
-  })
 
-  // Real-time updates for this task's project.
+
   useWebSocket({
     projectId: task?.project_id,
     onCommentCreated: (comment: Comment) => {
-      if (comment.user_id === session?.user?.id) return
-      queryClient.setQueryData(['comments', taskId], (old: Comment[] = []) => {
-        if (old.some((c) => c.id === comment.id)) return old
-        return [...old, comment]
-      })
+      if (comment.task_id !== taskId || comment.user_id === session?.user?.id) return
+      queryClient.invalidateQueries({ queryKey: ['comments', taskId] })
+      queryClient.invalidateQueries({ queryKey: ['tasks', taskId] })
     },
-    onCommentDeleted: (data: any) => {
-      queryClient.setQueryData(['comments', taskId], (old: Comment[] = []) =>
-        old.filter((c) => c.id !== data.comment_id)
-      )
+    onCommentUpdated: (comment: Comment) => {
+      if (comment.task_id === taskId) queryClient.invalidateQueries({ queryKey: ['comments', taskId] })
+    },
+    onCommentDeleted: (event: { task_id: string }) => {
+      if (event.task_id === taskId) queryClient.invalidateQueries({ queryKey: ['comments', taskId] })
+    },
+    onTaskMoved: (event: { task_id: string }) => {
+      if (event.task_id === taskId) queryClient.invalidateQueries({ queryKey: ['tasks', taskId] })
     },
     onTaskUpdated: (updatedTask: Task) => {
-      if (updatedTask.id === taskId) {
-        queryClient.setQueryData(['tasks', taskId], updatedTask)
-      }
+      if (updatedTask.id !== taskId) return
+      queryClient.invalidateQueries({ queryKey: ['tasks', taskId] })
+      queryClient.invalidateQueries({ queryKey: ['my-tasks'] })
     },
   })
 
@@ -147,10 +129,9 @@ export default function TaskDetailPage() {
 
   return (
     <div className="p-6 space-y-6">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <Button variant="ghost" size="icon" onClick={() => router.back()}>
+          <Button aria-label="Go back" variant="ghost" size="icon" onClick={() => router.back()}>
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <h1 className="text-2xl font-bold">{task.title}</h1>
@@ -158,7 +139,7 @@ export default function TaskDetailPage() {
         <div className="flex items-center gap-2">
           <Dropdown
             trigger={
-              <Button variant="ghost" size="icon">
+              <Button aria-label="Task actions" variant="ghost" size="icon">
                 <MoreHorizontal className="h-4 w-4" />
               </Button>
             }
@@ -167,16 +148,6 @@ export default function TaskDetailPage() {
                 label: 'Edit Task',
                 onClick: () => setIsEditOpen(true),
                 icon: <Edit className="h-4 w-4" />,
-              },
-              {
-                label: generateAIPriorityMutation.isPending ? 'Generating...' : 'AI Suggest Priority',
-                onClick: () => generateAIPriorityMutation.mutate(),
-                icon: generateAIPriorityMutation.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Zap className="h-4 w-4" />
-                ),
-                disabled: generateAIPriorityMutation.isPending,
               },
               {
                 label: 'Delete Task',
@@ -192,11 +163,7 @@ export default function TaskDetailPage() {
         </div>
       </div>
 
-      <TaskHeader task={task} />
-
-      {/* Main Content */}
       <div className="grid gap-6 lg:grid-cols-3">
-        {/* Left Column - Description & Discussion */}
         <div className="lg:col-span-2 space-y-6">
           <Card>
             <CardHeader>
@@ -216,19 +183,6 @@ export default function TaskDetailPage() {
             </CardContent>
           </Card>
 
-          {(aiPriority || task.ai_priority) && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Zap className="h-5 w-5" />
-                  AI Priority
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <PriorityIndicator priority={aiPriority || task.ai_priority || null} />
-              </CardContent>
-            </Card>
-          )}
 
           <Card>
             <CardHeader>
@@ -262,7 +216,6 @@ export default function TaskDetailPage() {
           </Card>
         </div>
 
-        {/* Right Column - Details Sidebar */}
         <div className="space-y-6">
           <Card>
             <CardHeader>
@@ -273,7 +226,7 @@ export default function TaskDetailPage() {
                 <label className="text-xs font-medium text-surface-500 uppercase tracking-wider">Status</label>
                 <div className="mt-1">
                   <Badge variant="outline" className={cn(getStatusColor(task.status), 'text-sm')}>
-                    {task.status.replace('_', ' ')}
+                    {TASK_STATUSES.find(({ value }) => value === task.status)?.label}
                   </Badge>
                 </div>
               </div>
@@ -338,137 +291,29 @@ export default function TaskDetailPage() {
         </div>
       </div>
 
-      {/* Edit Modal */}
-      <Modal
-        isOpen={isEditOpen}
-        onClose={() => setIsEditOpen(false)}
-        title="Edit Task"
-        description="Update task details"
-      >
-        <TaskEditForm
-          task={task}
-          onSubmit={updateTaskMutation.mutateAsync}
+      {deleteTaskMutation.isError && <p role="alert">{apiErrorMessage(deleteTaskMutation.error, 'Could not delete this task.')}</p>}
+      {isEditOpen && team.isPending && <p role="status">Loading team members...</p>}
+      {isEditOpen && team.isError && (
+        <div role="alert" className="space-y-2">
+          <p>Could not load team members.</p>
+          <Button variant="outline" onClick={() => team.refetch()}>Retry</Button>
+          <Button variant="ghost" onClick={() => setIsEditOpen(false)}>Cancel</Button>
+        </div>
+      )}
+      {isEditOpen && team.data && (
+        <TaskModal
+          isOpen
           onClose={() => setIsEditOpen(false)}
-          isLoading={updateTaskMutation.isPending}
+          task={task}
+          defaultStatus={task.status}
+          members={team.data.members?.map((member) => ({
+            id: member.user_id,
+            full_name: member.user_full_name,
+            avatar_url: member.user_avatar_url,
+          }))}
+          onSubmit={async (data) => { await updateTaskMutation.mutateAsync(data) }}
         />
-      </Modal>
+      )}
     </div>
-  )
-}
-
-function TaskEditForm({
-  task,
-  onSubmit,
-  onClose,
-  isLoading,
-}: {
-  task: Task
-  onSubmit: (data: Partial<Task>) => Promise<unknown>
-  onClose: () => void
-  isLoading: boolean
-}) {
-  const [formData, setFormData] = useState({
-    title: task.title,
-    description: task.description || '',
-    status: task.status,
-    priority: task.priority,
-    due_date: task.due_date ? task.due_date.slice(0, 10) : '',
-    story_points: task.story_points?.toString() || '',
-  })
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    await onSubmit({
-      title: formData.title,
-      description: formData.description || undefined,
-      status: formData.status as TaskStatus,
-      priority: formData.priority as TaskPriority,
-      due_date: formData.due_date || undefined,
-      story_points: formData.story_points ? parseInt(formData.story_points) : undefined,
-    })
-  }
-
-  return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <Input
-        label="Title"
-        value={formData.title}
-        onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-        required
-      />
-
-      <div>
-        <label className="label">Description</label>
-        <textarea
-          value={formData.description}
-          onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-          rows={4}
-          className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        />
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2">
-        <div>
-          <label className="label">Status</label>
-          <select
-            value={formData.status}
-            onChange={(e) => setFormData({ ...formData, status: e.target.value as TaskStatus })}
-            className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {STATUS_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label className="label">Priority</label>
-          <select
-            value={formData.priority}
-            onChange={(e) => setFormData({ ...formData, priority: e.target.value as TaskPriority })}
-            className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {PRIORITY_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2">
-        <div>
-          <label className="label">Due Date</label>
-          <input
-            type="date"
-            value={formData.due_date}
-            onChange={(e) => setFormData({ ...formData, due_date: e.target.value })}
-            className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
-        </div>
-        <div>
-          <label className="label">Story Points</label>
-          <input
-            type="number"
-            value={formData.story_points}
-            onChange={(e) => setFormData({ ...formData, story_points: e.target.value })}
-            className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            min="0"
-          />
-        </div>
-      </div>
-
-      <div className="flex justify-end gap-2 pt-4 border-t border-border">
-        <Button type="button" variant="secondary" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button type="submit" loading={isLoading}>
-          Save Changes
-        </Button>
-      </div>
-    </form>
   )
 }

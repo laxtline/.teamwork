@@ -18,7 +18,7 @@ describe('Button', () => {
   it('should show loading state', () => {
     render(<Button loading>Click me</Button>)
     expect(screen.getByRole('button')).toBeDisabled()
-    expect(screen.getByRole('button')).toContainHTML('svg') // Spinner icon
+    expect(screen.getByRole('button')).toContainHTML('svg')
   })
 
   it('should apply variant classes', () => {

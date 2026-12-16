@@ -4,7 +4,9 @@ from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
-from app.models.task import TaskActivity
+from app.models.task import Task, TaskActivity
+from app.models.project import Project
+from app.models.team import TeamMember
 
 
 class ActivityService:
@@ -41,11 +43,14 @@ class ActivityService:
         result = await self.db.execute(query)
         return list(result.scalars().all())
 
-    async def get_user_activities(self, user_id: uuid.UUID, limit: int = 50) -> list[TaskActivity]:
+    async def get_user_activities(self, user_id: uuid.UUID, start: datetime, end: datetime, limit: int = 50) -> list[TaskActivity]:
         query = (
             select(TaskActivity)
-            .where(TaskActivity.user_id == user_id)
-            .options(joinedload(TaskActivity.user))
+            .join(Task, Task.id == TaskActivity.task_id)
+            .join(Project, Project.id == Task.project_id)
+            .join(TeamMember, TeamMember.team_id == Project.team_id)
+            .where(TaskActivity.user_id == user_id, TeamMember.user_id == user_id,
+                   TaskActivity.created_at >= start, TaskActivity.created_at < end)
             .order_by(TaskActivity.created_at.desc())
             .limit(limit)
         )

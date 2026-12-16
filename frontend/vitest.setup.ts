@@ -1,7 +1,6 @@
 import '@testing-library/jest-dom'
 import { vi } from 'vitest'
 
-// Mock next-auth
 vi.mock('next-auth/react', () => ({
   useSession: vi.fn(() => ({
     data: {
@@ -18,7 +17,6 @@ vi.mock('next-auth/react', () => ({
   signOut: vi.fn(),
 }))
 
-// Mock next/navigation
 vi.mock('next/navigation', () => ({
   useRouter: vi.fn(() => ({
     push: vi.fn(),
@@ -31,7 +29,6 @@ vi.mock('next/navigation', () => ({
   useParams: vi.fn(() => ({})),
 }))
 
-// Mock next-themes
 vi.mock('next-themes', () => ({
   useTheme: vi.fn(() => ({
     theme: 'system',
@@ -39,7 +36,6 @@ vi.mock('next-themes', () => ({
   })),
 }))
 
-// Mock sonner
 vi.mock('sonner', () => ({
   toast: {
     success: vi.fn(),
@@ -48,6 +44,5 @@ vi.mock('sonner', () => ({
   },
 }))
 
-// Mock environment variables
 process.env.NEXT_PUBLIC_API_URL = 'http://localhost:8000'
 process.env.NEXT_PUBLIC_WS_URL = 'ws://localhost:8000'

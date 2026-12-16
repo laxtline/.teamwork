@@ -5,11 +5,6 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
-/**
- * Turns an axios/API error into the most specific message the backend sent.
- * Without this every failure shows the same generic "try again" line, which
- * hides whether it was a 403, a 503 or a validation error.
- */
 export function apiErrorMessage(error: unknown, fallback: string): string {
   const detail = (error as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
   if (typeof detail === 'string' && detail.trim()) return detail
@@ -57,11 +52,7 @@ export function getInitials(name: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
 }
 
-/**
- * Small MD5 implementation for Gravatar hashes. Browsers only ship SHA in
- * SubtleCrypto, and pulling in a package for one hash felt like overkill.
- * Based on the public-domain JavaScript MD5 by Joseph Myers.
- */
+// Gravatar uses MD5. Based on Joseph Myers' public-domain JavaScript MD5.
 const md5SafeAdd = (x: number, y: number) => {
   const lsw = (x & 0xffff) + (y & 0xffff)
   const msw = (x >> 16) + (y >> 16) + (lsw >> 16)
@@ -193,7 +184,6 @@ function md5WordsToHex(words: number[]): string {
 }
 
 export function md5(value: string): string {
-  // TextEncoder keeps non-ASCII emails (and emoji) correct.
   const bytes = Array.from(new TextEncoder().encode(value))
   return md5WordsToHex(md5Words(md5BytesToWords(bytes), bytes.length * 8))
 }

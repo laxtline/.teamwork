@@ -4,13 +4,14 @@ import uuid
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
-# `python scripts/seed.py` puts scripts/ on sys.path, not the project root, so
-# the `app` imports below would fail. Add the root explicitly.
+# Add the backend directory to Python's import path when running this script directly.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from app.core.database import init_db, async_session_maker
+from app.core.config import get_settings
+from app.core.database import init_db, async_session_maker, database_url, LOCAL_HOSTS
+from urllib.parse import urlsplit
 from app.models.user import User
 from app.models.team import Team, TeamMember
 from app.models.project import Project
@@ -20,9 +21,10 @@ from app.core.security import get_password_hash
 
 
 async def seed():
+    if get_settings().is_production or urlsplit(database_url()).hostname not in LOCAL_HOSTS:
+        raise SystemExit('The demo seed requires a disposable local database.')
     await init_db()
     async with async_session_maker() as db:
-        # Create demo users
         users_data = [
             {
                 "email": "admin@teampulse.ac",
@@ -68,7 +70,6 @@ async def seed():
 
         admin_user, arjun, priya, rohan = users
 
-        # Create demo team
         result = await db.execute(select(Team).where(Team.slug == "acme-corp"))
         team = result.scalar_one_or_none()
         if not team:
@@ -81,12 +82,10 @@ async def seed():
             db.add(team)
             await db.flush()
 
-            # Add members
             for user, role in [(arjun, "owner"), (priya, "admin"), (rohan, "member")]:
                 member = TeamMember(team_id=team.id, user_id=user.id, role=role)
                 db.add(member)
 
-        # Create projects
         projects_data = [
             {"name": "Website Redesign", "key_prefix": "WEB", "description": "Complete website overhaul"},
             {"name": "Mobile App v2", "key_prefix": "MOB", "description": "Next generation mobile app"},
@@ -105,7 +104,6 @@ async def seed():
 
         web_project, mob_project, api_project = projects
 
-        # Create tasks for Website Redesign
         web_tasks = [
             {"title": "Design new homepage", "status": "done", "priority": "high", "assignee": priya, "story_points": 5},
             {"title": "Implement responsive navigation", "status": "done", "priority": "medium", "assignee": rohan, "story_points": 3},
@@ -136,7 +134,6 @@ async def seed():
                 )
                 db.add(task)
 
-        # Create tasks for Mobile App v2
         mob_tasks = [
             {"title": "Design app screens", "status": "done", "priority": "high", "assignee": priya, "story_points": 8},
             {"title": "Set up React Native project", "status": "done", "priority": "high", "assignee": rohan, "story_points": 5},
@@ -163,7 +160,6 @@ async def seed():
                 )
                 db.add(task)
 
-        # Create tasks for API Integration
         api_tasks = [
             {"title": "Design API specification", "status": "done", "priority": "high", "assignee": arjun, "story_points": 3},
             {"title": "Implement payment gateway", "status": "in_progress", "priority": "urgent", "assignee": rohan, "story_points": 8},
@@ -188,8 +184,7 @@ async def seed():
                 )
                 db.add(task)
 
-        # A little recent activity so the AI standup has something to read.
-        # Real usage fills this in from the board; the demo needs a head start.
+        # Seed a few events so the demo opens with an activity history.
         has_activity = await db.execute(select(TaskActivity.id).limit(1))
         if not has_activity.scalar_one_or_none():
             recent = await db.execute(select(Task).order_by(Task.created_at).limit(6))

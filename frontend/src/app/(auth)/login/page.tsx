@@ -1,11 +1,11 @@
 'use client'
 
-import { Suspense, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import Link from 'next/link'
-import { signIn } from 'next-auth/react'
+import { getProviders, signIn } from 'next-auth/react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { clearTokenCache } from '@/lib/api'
 import { Button } from '@/components/ui/Button'
@@ -24,7 +24,12 @@ type LoginFormData = z.infer<typeof loginSchema>
 function LoginForm() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const callbackUrl = searchParams.get('callbackUrl') || '/dashboard'
+  const requestedPath = searchParams.get('callbackUrl')
+  const callbackUrl = requestedPath && /^\/(?![/\\])/.test(requestedPath) ? requestedPath : '/dashboard'
+  const [providers, setProviders] = useState<string[]>([])
+  useEffect(() => {
+    getProviders().then((configured) => setProviders(Object.keys(configured || {}))).catch(() => {})
+  }, [])
   const error = searchParams.get('error')
 
   const [isLoading, setIsLoading] = useState(false)
@@ -42,9 +47,7 @@ function LoginForm() {
     setIsLoading(true)
     setFormError(null)
     try {
-      // NextAuth's authorize() already calls the API. Calling authApi.login
-      // first too meant every attempt used two of the five allowed login
-      // requests, so retrying a typo hit the rate limit almost immediately.
+      // Make the login request through NextAuth so the backend counts each attempt once.
       const result = await signIn('credentials', {
         email: data.email,
         password: data.password,
@@ -70,8 +73,6 @@ function LoginForm() {
     signIn(provider, { callbackUrl })
   }
 
-  // NextAuth bounces failures back here as ?error=<Code>; translate the codes
-  // that actually happen so the message says what to do next.
   const oauthErrorMessages: Record<string, string> = {
     OAuthCallback:
       'The provider approved the sign-in but our API did not finish the handshake. It was probably waking up — try again in a few seconds.',
@@ -95,7 +96,7 @@ function LoginForm() {
         : null
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-50 to-white dark:from-surface-900 dark:to-surface-950 p-4">
+    <div className="min-h-screen flex items-center justify-center bg-surface-50 dark:bg-surface-950 p-4">
       <Toaster />
       <Card className="w-full max-w-md">
         <CardHeader className="text-center">
@@ -134,84 +135,46 @@ function LoginForm() {
               showToggle
             />
 
-            <div className="flex items-center justify-between">
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" className="rounded border-input" />
-                <span className="text-surface-600 dark:text-surface-400">Remember me</span>
-              </label>
-              <Link
-                href="/forgot-password"
-                className="text-sm text-primary-600 hover:underline font-medium"
-              >
-                Forgot password?
-              </Link>
-            </div>
-
             <Button type="submit" className="w-full" loading={isLoading}>
               Sign in
             </Button>
           </form>
 
-          <div className="relative">
-            <div className="absolute inset-0 flex items-center">
-              <span className="w-full border-t border-border" />
+          {(providers.includes('google') || providers.includes('github')) && (
+            <div className="flex flex-wrap gap-2">
+              {providers.includes('google') && (
+                <Button variant="outline" onClick={() => handleOAuthSignIn('google')} disabled={isLoading}>
+                  <Chrome className="mr-2 h-4 w-4" /> Google
+                </Button>
+              )}
+              {providers.includes('github') && (
+                <Button variant="outline" onClick={() => handleOAuthSignIn('github')} disabled={isLoading}>
+                  <Github className="mr-2 h-4 w-4" /> GitHub
+                </Button>
+              )}
             </div>
-            <div className="relative flex justify-center text-sm">
-              <span className="px-2 bg-card text-surface-500">Or continue with</span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <Button
-              variant="outline"
-              onClick={() => handleOAuthSignIn('google')}
-              disabled={isLoading}
-            >
-              <Chrome className="h-4 w-4 mr-2" />
-              Google
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => handleOAuthSignIn('github')}
-              disabled={isLoading}
-            >
-              <Github className="h-4 w-4 mr-2" />
-              GitHub
-            </Button>
-          </div>
+          )}
 
           <p className="text-center text-sm text-surface-600 dark:text-surface-400">
-            Don't have an account?{' '}
+            Don&apos;t have an account?{' '}
             <Link href="/register" className="text-primary-600 hover:underline font-medium">
               Sign up
             </Link>
           </p>
 
-          {/* Demo credentials - only show in development */}
-          {process.env.NODE_ENV === 'development' && (
-            <details className="group">
-              <summary className="text-xs text-surface-500 dark:text-surface-400 cursor-pointer select-none">
-                Demo credentials (dev only)
-              </summary>
-              <div className="mt-2 p-3 rounded-md bg-surface-100 dark:bg-surface-800 text-xs text-surface-600 dark:text-surface-400">
-                <strong>Admin:</strong> admin@teampulse.ac / Passcode@9938<br />
-                <strong>Users:</strong> arjun@, priya@, rohan@teampulse.ac / Passcode@9938
-              </div>
-            </details>
-          )}
+
         </CardContent>
       </Card>
     </div>
   )
 }
 
-// useSearchParams() needs a Suspense boundary, otherwise `next build` fails
-// while prerendering this page.
+// Next.js needs this Suspense boundary to prerender the login page.
 export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-50 to-white dark:from-surface-900 dark:to-surface-950 p-4">
+        <div className="min-h-screen flex items-center justify-center bg-surface-50 dark:bg-surface-950 p-4">
           <p className="text-surface-500">Loading...</p>
         </div>
       }

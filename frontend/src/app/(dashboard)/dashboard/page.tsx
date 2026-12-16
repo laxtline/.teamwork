@@ -1,174 +1,107 @@
 'use client'
 
-import { useSession } from 'next-auth/react'
 import Link from 'next/link'
+import { useSession } from 'next-auth/react'
 import { useQuery } from '@tanstack/react-query'
-import { teamsApi, projectsApi, tasksApi, aiApi } from '@/lib/api'
-import { PageHeader } from '@/components/layout/PageHeader'
-import { Card, CardContent } from '@/components/ui/Card'
+import { teamsApi, tasksApi } from '@/lib/api'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
+import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
-import { Avatar } from '@/components/ui/Avatar'
-import { StandupSummary } from '@/components/ai/StandupSummary'
-import { VelocityChart } from '@/components/charts/VelocityChart'
-import { WorkloadChart } from '@/components/charts/WorkloadChart'
-import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
-import { formatRelativeTime, getPriorityColor, getStatusColor, cn } from '@/lib/utils'
-import { Task, Team } from '@/types'
-import { Calendar, Flag, Users } from 'lucide-react'
+import { TASK_STATUSES } from '@/lib/constants'
+import { formatDate, getPriorityColor } from '@/lib/utils'
 
 export default function DashboardPage() {
   const { data: session } = useSession()
-
-  const { data: teams } = useQuery({
+  const userId = session?.user?.id
+  const tasks = useQuery({
+    queryKey: ['my-tasks', userId],
+    queryFn: tasksApi.mine,
+    enabled: Boolean(userId),
+  })
+  const teams = useQuery({
     queryKey: ['teams'],
     queryFn: teamsApi.list,
+    enabled: Boolean(userId),
   })
-
-  const { data: myTasks } = useQuery({
-    queryKey: ['my-tasks'],
-    queryFn: async () => {
-      if (!teams) return []
-      const allTasks: Task[] = []
-      for (const team of teams) {
-        // The teams list endpoint only returns the team itself, not its
-        // projects, so fetch them when they are missing.
-        const projects = team.projects?.length
-          ? team.projects
-          : await projectsApi.list(team.id)
-        for (const project of projects) {
-          const tasks = await tasksApi.list(project.id, { assignee_id: session?.user?.id })
-          allTasks.push(...tasks)
-        }
-      }
-      return allTasks.sort((a, b) => {
-        if (!a.due_date) return 1
-        if (!b.due_date) return -1
-        return new Date(a.due_date).getTime() - new Date(b.due_date).getTime()
-      }).slice(0, 5)
-    },
-    enabled: !!teams && !!session?.user,
-  })
-
-  const { data: velocityData } = useQuery({
-    queryKey: ['velocity'],
-    queryFn: async () => {
-      // Mock velocity data
-      return [
-        { sprint: 'Sprint 1', completed: 23, committed: 25 },
-        { sprint: 'Sprint 2', completed: 31, committed: 30 },
-        { sprint: 'Sprint 3', completed: 28, committed: 32 },
-        { sprint: 'Sprint 4', completed: 35, committed: 35 },
-        { sprint: 'Sprint 5', completed: 42, committed: 40 },
-      ]
-    },
-  })
-
-  const { data: workloadData } = useQuery({
-    queryKey: ['workload'],
-    queryFn: async () => {
-      if (!teams) return []
-      return [
-        { user: 'Arjun Sharma', tasks: 8, points: 21 },
-        { user: 'Priya Patel', tasks: 6, points: 18 },
-        { user: 'Rohan Verma', tasks: 4, points: 13 },
-      ]
-    },
-    enabled: !!teams,
-  })
-
-  const dueSoonTasks = myTasks?.filter((t) => t.due_date && new Date(t.due_date) < new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)) || []
+  const metrics = tasks.data && [
+    ['Assigned', tasks.data.total],
+    ['In Progress', tasks.data.in_progress],
+    ['Done', tasks.data.done],
+    ['Overdue', tasks.data.overdue],
+    ['Due in 7 days', tasks.data.due_soon],
+  ]
 
   return (
-    <div className="p-6 space-y-6">
-      <PageHeader
-        title="Dashboard"
-        description="Overview of your tasks and team activity"
-      />
-
-      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+    <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
+      <h1 className="text-2xl font-semibold">Dashboard</h1>
+      <div className="grid items-start gap-6 lg:grid-cols-[2fr_1fr]">
         <Card>
-          <CardContent className="p-6">
-            <h3 className="font-semibold mb-4">My Tasks (Due Soon)</h3>
-            {dueSoonTasks.length === 0 ? (
-              <p className="text-surface-500 text-center py-8">No upcoming tasks</p>
-            ) : (
-              <div className="space-y-3">
-                {dueSoonTasks.map((task) => (
-                  <Link key={task.id} href={`/tasks/${task.id}`} className="block">
-                    <div className="flex items-center justify-between p-3 rounded-lg bg-surface-50 dark:bg-surface-800/50 hover:bg-surface-100 dark:hover:bg-surface-800 transition-colors">
-                      <div className="flex-1 min-w-0">
-                        <p className="font-medium truncate">{task.title}</p>
-                        <div className="flex items-center gap-2 mt-1 text-sm text-surface-500">
-                          <Badge variant="outline" className={cn(getStatusColor(task.status), 'text-xs')}>
-                            {task.status.replace('_', ' ')}
-                          </Badge>
-                          <Badge variant="outline" className={cn(getPriorityColor(task.priority), 'text-xs')}>
-                            {task.priority}
-                          </Badge>
-                          {task.due_date && (
-                            <span className="flex items-center gap-1">
-                              <Calendar className="h-3 w-3" />
-                              {formatRelativeTime(task.due_date)}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </Link>
-                ))}
+          <CardHeader><CardTitle>My Tasks</CardTitle></CardHeader>
+          <CardContent>
+            {tasks.isPending ? (
+              <p role="status" className="rounded-md bg-surface-100 p-4 text-sm dark:bg-surface-800">Loading tasks...</p>
+            ) : tasks.isError ? (
+              <div role="alert" className="space-y-3">
+                <p>Could not load your tasks.</p>
+                <Button variant="outline" size="sm" onClick={() => tasks.refetch()}>Retry</Button>
               </div>
+            ) : (
+              <>
+                <dl className="grid grid-cols-2 gap-3 border-b pb-4 sm:grid-cols-5">
+                  {metrics?.map(([label, count]) => (
+                    <div key={label} className="min-w-0">
+                      <dt className="text-sm text-surface-600 dark:text-surface-400">{label}</dt>
+                      <dd className="text-xl font-semibold tabular-nums">{count}</dd>
+                    </div>
+                  ))}
+                </dl>
+                {tasks.data.tasks.length === 0 ? (
+                  <p className="pt-4 text-surface-600 dark:text-surface-400">You have no open tasks assigned to you.</p>
+                ) : (
+                  <ul className="divide-y divide-border">
+                    {tasks.data.tasks.map((task) => (
+                      <li key={task.id}>
+                        <Link href={'/tasks/' + task.id} className="block rounded-md px-2 py-3 hover:bg-surface-100 dark:hover:bg-surface-800">
+                          <p className="font-medium">{task.title}</p>
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-surface-600 dark:text-surface-400">
+                            <span>{TASK_STATUSES.find((column) => column.value === task.status)?.label}</span>
+                            <Badge variant="outline" className={getPriorityColor(task.priority)}>{task.priority}</Badge>
+                            {task.due_date && <time dateTime={task.due_date}>{formatDate(task.due_date)}</time>}
+                          </div>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
             )}
           </CardContent>
         </Card>
-
-        <Card className="md:col-span-2">
-          <CardContent className="p-6">
-            <StandupSummary userName={session?.user?.full_name || 'User'} />
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        <VelocityChart data={velocityData || []} />
-        <WorkloadChart data={workloadData || []} />
-      </div>
-
-      <div className="grid gap-6 md:grid-cols-2">
         <Card>
-          <CardContent className="p-6">
-            <h3 className="font-semibold mb-4 flex items-center gap-2">
-              <Users className="h-5 w-5" />
-              Your Teams
-            </h3>
-            {!teams?.length ? (
-              <p className="text-surface-500 text-center py-8">No teams yet</p>
-            ) : (
-              <div className="space-y-3">
-                {teams?.map((team) => (
-                  <Link key={team.id} href={`/teams/${team.id}`} className="block">
-                    <div className="flex items-center justify-between p-3 rounded-lg hover:bg-surface-50 dark:hover:bg-surface-800/50 transition-colors">
-                      <div className="flex items-center gap-3">
-                        <div className="h-10 w-10 rounded-lg bg-primary-100 dark:bg-primary-900/30 flex items-center justify-center">
-                          <Users className="h-5 w-5 text-primary-600 dark:text-primary-400" />
-                        </div>
-                        <div>
-                          <p className="font-medium">{team.name}</p>
-                          <p className="text-sm text-surface-500">@{team.slug}</p>
-                        </div>
-                      </div>
-                      <Flag className="h-5 w-5 text-surface-400" />
-                    </div>
-                  </Link>
-                ))}
+          <CardHeader><CardTitle>Your Teams</CardTitle></CardHeader>
+          <CardContent>
+            {teams.isPending ? (
+              <p role="status" className="rounded-md bg-surface-100 p-4 text-sm dark:bg-surface-800">Loading teams...</p>
+            ) : teams.isError ? (
+              <div role="alert" className="space-y-3">
+                <p>Could not load your teams.</p>
+                <Button variant="outline" size="sm" onClick={() => teams.refetch()}>Retry</Button>
               </div>
+            ) : teams.data.length ? (
+              <ul className="divide-y divide-border">
+                {teams.data.map((team) => (
+                  <li key={team.id}>
+                    <Link className="block rounded-md px-2 py-3 font-medium hover:bg-surface-100 dark:hover:bg-surface-800" href={'/teams/' + team.id}>
+                      {team.name}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-surface-600 dark:text-surface-400">
+                No teams yet. <Link href="/teams" className="text-primary-700 underline dark:text-primary-300">Go to Teams</Link>
+              </p>
             )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-6">
-            <h3 className="font-semibold mb-4">Recent Activity</h3>
-            <p className="text-surface-500 text-center py-8">Activity feed coming soon</p>
           </CardContent>
         </Card>
       </div>

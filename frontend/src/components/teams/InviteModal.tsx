@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/Input'
 
 const inviteSchema = z.object({
   email: z.string().email('Invalid email address'),
-  role: z.enum(['admin', 'member', 'viewer']).default('member'),
+  role: z.enum(['admin', 'member', 'viewer']),
 })
 
 type InviteFormData = z.infer<typeof inviteSchema>

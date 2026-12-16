@@ -41,7 +41,6 @@ export default function RegisterPage() {
     try {
       await authApi.register(data)
 
-      // Registration succeeded and the backend set auth cookies - start a session.
       const result = await signIn('credentials', {
         email: data.email,
         password: data.password,
@@ -50,7 +49,6 @@ export default function RegisterPage() {
       })
 
       if (result?.error) {
-        // Account exists but automatic sign-in failed - send them to the login page.
         router.push('/login')
         return
       }
@@ -72,7 +70,7 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-50 to-white dark:from-surface-900 dark:to-surface-950 p-4">
+    <div className="min-h-screen flex items-center justify-center bg-surface-50 dark:bg-surface-950 p-4">
       <Toaster />
       <Card className="w-full max-w-md">
         <CardHeader className="text-center">

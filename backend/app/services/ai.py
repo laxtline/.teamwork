@@ -1,6 +1,7 @@
-from typing import Optional
+from typing import Annotated, Literal
+import asyncio
+from pydantic import BaseModel, StringConstraints
 import httpx
-import json
 from app.core.config import get_settings
 from app.schemas.ai import (
     ProjectSummaryRequest,
@@ -13,10 +14,17 @@ from app.schemas.ai import (
 settings = get_settings()
 
 
+class ProjectSummaryResult(BaseModel):
+    summary: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1500)]
+    source: Literal["ai", "rules"]
+
+
 class AIService:
     def __init__(self):
         self.base_url = settings.AI_SERVICE_URL
-        self.client = httpx.AsyncClient(timeout=60.0)
+        self.client = httpx.AsyncClient(
+            timeout=8.0, headers={"X-AI-Service-Key": settings.AI_SERVICE_SECRET}
+        )
 
     async def close(self):
         await self.client.aclose()
@@ -43,32 +51,24 @@ class AIService:
         except Exception:
             return self._fallback_priority(request)
 
-    async def generate_project_summary(self, request: ProjectSummaryRequest) -> str:
+    async def generate_project_summary(self, request: ProjectSummaryRequest) -> ProjectSummaryResult:
         try:
-            response = await self.client.post(
-                f"{self.base_url}/project-summary",
-                json=request.model_dump(),
+            async with asyncio.timeout(9):
+                response = await self.client.post(
+                    f"{self.base_url}/project-summary",
+                    json=request.model_dump(),
+                )
+                response.raise_for_status()
+                return ProjectSummaryResult.model_validate(response.json())
+        except (TimeoutError, httpx.HTTPError, ValueError):
+            return ProjectSummaryResult(
+                source="rules",
+                summary=(
+                    f"{request.total_tasks} tasks. {request.done_points} of "
+                    f"{request.total_points} story points delivered. {request.overdue} overdue. "
+                    "Blocker status unknown."
+                ),
             )
-            response.raise_for_status()
-            summary = response.json().get("summary", "")
-            if summary:
-                return summary
-        except Exception:
-            pass
-
-        return (
-            f"{request.project_name} has {request.total_tasks} tasks with "
-            f"{request.done_points} of {request.total_points} story points delivered"
-            + (f" and {request.overdue} overdue." if request.overdue else " and nothing overdue.")
-        )
-
-    async def get_project_insights(self, project_id: str) -> dict:
-        try:
-            response = await self.client.get(f"{self.base_url}/insights/{project_id}")
-            response.raise_for_status()
-            return response.json()
-        except Exception:
-            return {"error": "AI service unavailable"}
 
     def _fallback_standup(self, request: StandupSummaryRequest) -> StandupSummaryResponse:
         activities = request.activities
@@ -84,7 +84,7 @@ class AIService:
         if created:
             parts.append(f"Created {created} task{'s' if created > 1 else ''}")
 
-        summary = ", ".join(parts) + ". No blockers." if parts else "No activity recorded. No blockers."
+        summary = ", ".join(parts) + ". Blocker status unknown." if parts else "No activity recorded. Blocker status unknown."
 
         priorities = [
             "Review in-progress tasks",
@@ -92,7 +92,7 @@ class AIService:
             "Sync with team on priorities"
         ]
 
-        return StandupSummaryResponse(summary=summary, priorities=priorities)
+        return StandupSummaryResponse(summary=summary, priorities=priorities, source='rules')
 
     def _fallback_priority(self, request: TaskPriorityRequest) -> TaskPriorityResponse:
         score = 5

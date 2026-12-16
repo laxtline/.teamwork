@@ -29,13 +29,7 @@ class Task(Base):
     project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # Plain strings, not native Postgres enums.
-    #
-    # The columns were created as VARCHAR by the original schema, and
-    # create_all() never changes an existing column's type. Declaring
-    # SQLEnum(...) here made SQLAlchemy send $1::taskstatus, which fails with
-    # "operator does not exist: character varying = taskstatus" on every
-    # insert/update - surfacing as a 503 on task creation.
+    # Keep these fields as strings to match the existing VARCHAR columns.
     status: Mapped[str] = mapped_column(String(50), default=TaskStatus.backlog.value, nullable=False, index=True)
     priority: Mapped[str] = mapped_column(String(20), default=TaskPriority.medium.value, nullable=False)
     assignee_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
@@ -47,7 +41,6 @@ class Task(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
-    # Relationships
     project: Mapped["Project"] = relationship(back_populates="tasks")
     assignee: Mapped["User"] = relationship(back_populates="assigned_tasks", foreign_keys=[assignee_id])
     reporter: Mapped["User"] = relationship(back_populates="reported_tasks", foreign_keys=[reporter_id])

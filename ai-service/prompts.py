@@ -1,5 +1,4 @@
-# Prompt versions for TeamPulse AI Service
-# Update version when changing prompts significantly
+# Update this version whenever you change the prompts.
 
 STANDUP_SYSTEM_PROMPT = """You are a concise standup summary generator for software teams.
 Output format:

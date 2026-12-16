@@ -61,7 +61,7 @@ async def get_team(team_id: uuid.UUID, current_user: User = Depends(get_current_
     from app.models.task import Task
     from sqlalchemy import func
 
-    # One query for all the project task counts instead of one per project.
+    # Count tasks in one query so the team page doesn't query each project separately.
     counts = {}
     if team.projects:
         count_rows = await db.execute(

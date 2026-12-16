@@ -29,7 +29,7 @@ export function Toaster() {
           <div
             key={toast.id}
             className={cn(
-              'flex items-start gap-3 p-4 rounded-lg border shadow-lg animate-slide-up',
+              'flex items-start gap-3 p-4 rounded-lg border shadow-lg',
               colors[toast.type]
             )}
             role="alert"

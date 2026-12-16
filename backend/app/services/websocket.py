@@ -2,16 +2,15 @@ import json
 import asyncio
 from typing import Dict, Set, Optional
 import uuid
-from fastapi import WebSocket, WebSocketDisconnect
+from fastapi import WebSocket
 from app.core.redis import get_redis
-from app.core.security import verify_access_token
-from app.core.exceptions import ValidationError
 
 
 class ConnectionManager:
     def __init__(self):
         self.team_rooms: Dict[uuid.UUID, Set[WebSocket]] = {}
         self.user_connections: Dict[uuid.UUID, Set[WebSocket]] = {}
+        self.authorizers = {}
         self.user_presence: Dict[uuid.UUID, str] = {}
         self._pubsub_task: Optional[asyncio.Task] = None
         self._redis = None
@@ -32,9 +31,12 @@ class ConnectionManager:
                 await ws.close()
         self.team_rooms.clear()
         self.user_connections.clear()
+        self.authorizers.clear()
+        self.user_presence.clear()
 
-    async def connect(self, websocket: WebSocket, team_id: uuid.UUID, user_id: uuid.UUID, user_name: str):
-        await websocket.accept()
+    async def connect(self, websocket: WebSocket, team_id: uuid.UUID, user_id: uuid.UUID, user_name: str, authorize):
+        await websocket.accept(subprotocol="teampulse")
+        self.authorizers[websocket] = authorize
 
         if team_id not in self.team_rooms:
             self.team_rooms[team_id] = set()
@@ -50,6 +52,7 @@ class ConnectionManager:
         await self._send_personal(websocket, {"event": "connected", "data": {"team_id": str(team_id)}})
 
     def disconnect(self, websocket: WebSocket, team_id: uuid.UUID, user_id: uuid.UUID, user_name: str):
+        self.authorizers.pop(websocket, None)
         if team_id in self.team_rooms:
             self.team_rooms[team_id].discard(websocket)
             if not self.team_rooms[team_id]:
@@ -64,15 +67,17 @@ class ConnectionManager:
 
     async def broadcast_to_team(self, team_id: uuid.UUID, event: str, data: dict):
         message = json.dumps({"event": event, "data": data})
-        if team_id in self.team_rooms:
-            disconnected = set()
-            for ws in self.team_rooms[team_id]:
-                try:
+        for ws in tuple(self.team_rooms.get(team_id, ())):
+            try:
+                authorize = self.authorizers.get(ws)
+                if authorize and await authorize():
                     await ws.send_text(message)
-                except Exception:
-                    disconnected.add(ws)
-            for ws in disconnected:
-                self.team_rooms[team_id].discard(ws)
+                elif authorize:
+                    self.authorizers.pop(ws, None)
+                    await ws.close(code=1008)
+            except Exception:
+                # Skip this connection if the access check or send fails.
+                continue
 
     async def _send_personal(self, websocket: WebSocket, message: dict):
         try:
@@ -103,9 +108,7 @@ class ConnectionManager:
         if not self._redis:
             return
 
-        # Hosted redis drops idle pubsub connections now and then. If that
-        # happens we just resubscribe, otherwise real-time updates go quiet
-        # until the next restart.
+        # Reconnect and subscribe again if the Redis connection drops.
         while True:
             pubsub = None
             try:
@@ -130,7 +133,7 @@ class ConnectionManager:
                 if pubsub:
                     try:
                         await pubsub.unsubscribe("team:*")
-                        await pubsub.close()
+                        await pubsub.aclose()
                     except Exception:
                         pass
 
@@ -142,13 +145,3 @@ class ConnectionManager:
 
 
 manager = ConnectionManager()
-
-
-async def authenticate_websocket(websocket: WebSocket, token: str) -> tuple[uuid.UUID, str]:
-    try:
-        payload = verify_access_token(token)
-        user_id = uuid.UUID(payload["sub"])
-        user_name = payload.get("full_name") or "Unknown"
-        return user_id, user_name
-    except Exception as e:
-        raise ValidationError(f"Invalid token: {str(e)}")

@@ -1,12 +1,11 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import Link from 'next/link'
-import { usePathname, useRouter } from 'next/navigation'
+import { useSyncExternalStore } from 'react'
+import { useRouter } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import { useQueryClient } from '@tanstack/react-query'
 import { cn } from '@/lib/utils'
-import { Menu, Bell, Sun, Moon, Monitor, User, LogOut, Settings } from 'lucide-react'
+import { Menu, Sun, Moon, Monitor, User, LogOut } from 'lucide-react'
 import { useUIStore } from '@/store/uiStore'
 import { useAuth } from '@/hooks/useAuth'
 import { authApi } from '@/lib/api'
@@ -15,18 +14,15 @@ import { Avatar } from '@/components/ui/Avatar'
 import { Dropdown, DropdownItem } from '@/components/ui/Dropdown'
 import { Toaster } from '@/components/ui/Toaster'
 
+const subscribeToHydration = () => () => {}
+
 export function Navbar() {
-  const pathname = usePathname()
   const router = useRouter()
   const { user, logout } = useAuth()
   const { sidebarOpen, toggleMobileSidebar } = useUIStore()
   const { theme, setTheme, resolvedTheme } = useTheme()
   const queryClient = useQueryClient()
-  const [mounted, setMounted] = useState(false)
-
-  // next-themes only knows the resolved theme on the client. Rendering the
-  // icon before that causes a hydration mismatch, so wait one paint.
-  useEffect(() => setMounted(true), [])
+  const mounted = useSyncExternalStore(subscribeToHydration, () => true, () => false)
 
   const themeIcons = {
     light: Sun,
@@ -38,14 +34,11 @@ export function Navbar() {
   const ThemeIcon = themeIcons[activeTheme as keyof typeof themeIcons] || Monitor
 
   const handleProfile = () => router.push('/settings?tab=profile')
-  const handleSettings = () => router.push('/settings?tab=security')
-  const handleNotifications = () => router.push('/settings?tab=notifications')
   const handleThemeChange = (next: 'light' | 'dark' | 'system') => {
     setTheme(next)
     queryClient.setQueryData(['me'], (current: any) =>
       current?.user ? { ...current, user: { ...current.user, theme: next } } : current
     )
-    // Fire and forget: the colour is already applied locally.
     authApi.updateProfile({ theme: next }).catch(() => {})
   }
   const handleLogout = async () => {
@@ -54,19 +47,15 @@ export function Navbar() {
 
   const userMenuItems: DropdownItem[] = [
     { label: 'Profile', onClick: handleProfile, icon: <User className="h-4 w-4" /> },
-    { label: 'Settings', onClick: handleSettings, icon: <Settings className="h-4 w-4" /> },
     { label: 'Log out', onClick: handleLogout, icon: <LogOut className="h-4 w-4" />, destructive: true },
   ]
 
   return (
     <>
-      {/*
-        right-0 + left-* pins the header next to the fixed sidebar. Using
-        left-64 on mobile too was what pushed the nav tabs 256px to the right.
-      */}
+      {/* Keep the header clear of the fixed desktop sidebar. */}
       <header
         className={cn(
-          'fixed right-0 top-0 z-30 h-16 border-b border-border bg-background/80 backdrop-blur-md',
+          'fixed right-0 top-0 z-30 h-16 border-b border-border bg-background',
           'left-0',
           sidebarOpen ? 'lg:left-64' : 'lg:left-16'
         )}
@@ -83,25 +72,6 @@ export function Navbar() {
               <Menu className="h-5 w-5" />
             </Button>
 
-            <div className="hidden items-center gap-6 md:flex">
-              {['dashboard', 'teams', 'settings'].map((route) => {
-                const isActive = pathname === `/${route}` || pathname.startsWith(`/${route}/`)
-                return (
-                  <Link
-                    key={route}
-                    href={`/${route}`}
-                    className={cn(
-                      'text-sm font-medium transition-colors',
-                      isActive
-                        ? 'text-primary-600 dark:text-primary-400'
-                        : 'text-surface-600 hover:text-surface-900 dark:text-surface-400 dark:hover:text-surface-100'
-                    )}
-                  >
-                    {route.charAt(0).toUpperCase() + route.slice(1)}
-                  </Link>
-                )
-              })}
-            </div>
           </div>
 
           <div className="flex items-center gap-3">
@@ -118,13 +88,10 @@ export function Navbar() {
               ]}
             />
 
-            <Button variant="ghost" size="icon" aria-label="Notifications" onClick={handleNotifications}>
-              <Bell className="h-5 w-5" />
-            </Button>
 
             <Dropdown
               trigger={
-                <Button variant="ghost" className="gap-2 px-2">
+                <Button aria-label="Account menu" variant="ghost" className="gap-2 px-2">
                   <Avatar
                     src={user?.avatar_url || null}
                     name={user?.full_name ?? undefined}

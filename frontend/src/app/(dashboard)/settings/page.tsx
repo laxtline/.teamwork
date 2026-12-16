@@ -1,11 +1,11 @@
 'use client'
 
-import { Suspense, useEffect, useState } from 'react'
+import { Suspense, useState } from 'react'
 import { useSession } from 'next-auth/react'
-import { useSearchParams } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTheme } from 'next-themes'
-import { authApi, notificationsApi } from '@/lib/api'
+import { authApi } from '@/lib/api'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card'
@@ -17,7 +17,6 @@ import {
   Loader2,
   User,
   Shield,
-  Bell,
   Key,
   Palette,
   Globe,
@@ -31,34 +30,12 @@ import {
 import { useUIStore } from '@/store/uiStore'
 import { cn } from '@/lib/utils'
 
-interface NotificationPreferences {
-  email_enabled: boolean
-  push_enabled: boolean
-  task_assigned: boolean
-  task_updated: boolean
-  comments: boolean
-  mentions: boolean
-  weekly_digest: boolean
-}
-
-const defaultNotifications: NotificationPreferences = {
-  email_enabled: true,
-  push_enabled: false,
-  task_assigned: true,
-  task_updated: true,
-  comments: true,
-  mentions: true,
-  weekly_digest: false,
-}
-
 const tabs = [
   { id: 'profile', label: 'Profile', icon: User },
   { id: 'security', label: 'Security', icon: Shield },
-  { id: 'notifications', label: 'Notifications', icon: Bell },
   { id: 'appearance', label: 'Appearance', icon: Palette },
 ] as const
 
-type TabId = (typeof tabs)[number]['id']
 
 function SettingsContent() {
   const { data: session, update: updateSession } = useSession()
@@ -67,41 +44,23 @@ function SettingsContent() {
   const { theme, setTheme } = useTheme()
   const addToast = useUIStore((state) => state.addToast)
 
-  const [activeTab, setActiveTab] = useState<TabId>('profile')
+  const router = useRouter()
+  const activeTab = tabs.find((tab) => tab.id === searchParams.get('tab'))?.id ?? 'profile'
   const [isSavingProfile, setIsSavingProfile] = useState(false)
 
-  // Keep the deep-linked tab in sync (/settings?tab=security). The navbar links
-  // here, and without this the page always opened on Profile.
-  useEffect(() => {
-    const requested = searchParams.get('tab')
-    if (requested && tabs.some((tab) => tab.id === requested)) {
-      setActiveTab(requested as TabId)
-    }
-  }, [searchParams])
-
-  // GET /auth/me is the source of truth. The NextAuth session only has what the
-  // login callback put there, so bio/avatar would otherwise look empty.
+  // Load the full profile here for fields the session doesn't carry.
   const { data: me, isLoading: isLoadingProfile } = useQuery({
     queryKey: ['me'],
     queryFn: authApi.me,
   })
 
-  const [profile, setProfile] = useState({
-    full_name: '',
-    email: '',
-    bio: '',
-    avatar_url: '',
-  })
-
-  useEffect(() => {
-    if (!me?.user) return
-    setProfile({
-      full_name: me.user.full_name || '',
-      email: me.user.email || '',
-      bio: me.user.bio || '',
-      avatar_url: me.user.avatar_url || '',
-    })
-  }, [me])
+  const [draft, setProfile] = useState<{ full_name: string; email: string; bio: string; avatar_url: string } | null>(null)
+  const profile = draft ?? {
+    full_name: me?.user.full_name ?? '',
+    email: me?.user.email ?? '',
+    bio: me?.user.bio ?? '',
+    avatar_url: me?.user.avatar_url ?? '',
+  }
 
   const [passwords, setPasswords] = useState({
     current_password: '',
@@ -109,30 +68,7 @@ function SettingsContent() {
     confirm_password: '',
   })
 
-  const [notifications, setNotifications] = useState<NotificationPreferences>(defaultNotifications)
-  const [notificationsLoaded, setNotificationsLoaded] = useState(false)
-  const [isSavingNotifications, setIsSavingNotifications] = useState(false)
 
-  useEffect(() => {
-    notificationsApi
-      .getPreferences()
-      .then((data) => {
-        const { user_id: _userId, ...prefs } = data
-        setNotifications({ ...defaultNotifications, ...prefs })
-      })
-      .catch(() => {
-        // Offline/dev fallback so the form isn't stuck on a spinner.
-        const stored = localStorage.getItem('teampulse:notifications')
-        if (stored) {
-          try {
-            setNotifications({ ...defaultNotifications, ...JSON.parse(stored) })
-          } catch {
-            // use defaults
-          }
-        }
-      })
-      .finally(() => setNotificationsLoaded(true))
-  }, [])
 
   const updateProfileMutation = useMutation({
     mutationFn: authApi.updateProfile,
@@ -140,8 +76,8 @@ function SettingsContent() {
       queryClient.setQueryData(['me'], (current: typeof me) =>
         current ? { ...current, user: { ...current.user, ...user } } : current
       )
-      // Push the new name/avatar into the JWT so the navbar updates without a
-      // full reload.
+      setProfile(null)
+      // Refresh the session so the navbar shows the new name and photo.
       await updateSession({
         full_name: user.full_name,
         avatar_url: user.avatar_url,
@@ -179,8 +115,7 @@ function SettingsContent() {
   })
 
   const handleThemeChange = (next: 'light' | 'dark' | 'system') => {
-    // Apply instantly, then persist. Waiting on the network would leave the
-    // page in the old theme for a beat.
+    // Apply the theme immediately so saving it doesn't delay the UI.
     setTheme(next)
     queryClient.setQueryData(['me'], (current: typeof me) =>
       current ? { ...current, user: { ...current.user, theme: next } } : current
@@ -199,8 +134,7 @@ function SettingsContent() {
       await updateProfileMutation.mutateAsync({
         full_name: profile.full_name.trim(),
         bio: profile.bio,
-        // Send "" instead of undefined so clearing the field actually removes
-        // the avatar and we fall back to Gravatar/initials.
+        // Send an empty URL so the API removes the old avatar.
         avatar_url: profile.avatar_url.trim(),
       })
     } finally {
@@ -224,25 +158,6 @@ function SettingsContent() {
     })
   }
 
-  const handleNotificationsSubmit = async (event: React.FormEvent) => {
-    event.preventDefault()
-    setIsSavingNotifications(true)
-    try {
-      const saved = await notificationsApi.updatePreferences(notifications)
-      const { user_id: _userId, ...prefs } = saved
-      setNotifications({ ...defaultNotifications, ...prefs })
-      localStorage.setItem('teampulse:notifications', JSON.stringify(prefs))
-      addToast({ type: 'success', message: 'Notification preferences saved' })
-    } catch (error: any) {
-      addToast({
-        type: 'error',
-        message: error?.response?.data?.detail || 'Could not save notification preferences',
-      })
-    } finally {
-      setIsSavingNotifications(false)
-    }
-  }
-
   const connectedAccounts = new Set(me?.oauth_providers ?? [])
 
   return (
@@ -253,13 +168,12 @@ function SettingsContent() {
       />
 
       <div className="flex flex-col gap-6 md:flex-row">
-        {/* Section nav: horizontal on small screens so it doesn't squeeze the form */}
         <div className="md:w-48 md:flex-shrink-0">
           <nav className="flex gap-1 overflow-x-auto md:flex-col md:overflow-visible" aria-label="Settings sections">
             {tabs.map((tab) => (
               <button
                 key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => router.replace('/settings?tab=' + tab.id, { scroll: false })}
                 className={cn(
                   'flex shrink-0 items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors',
                   activeTab === tab.id
@@ -432,127 +346,6 @@ function SettingsContent() {
                     })}
                   </div>
                 </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {activeTab === 'notifications' && (
-            <Card>
-              <CardHeader>
-                <CardTitle>Notifications</CardTitle>
-                <CardDescription>Choose how you want to be notified</CardDescription>
-              </CardHeader>
-              <CardContent>
-                {!notificationsLoaded ? (
-                  <div className="flex items-center justify-center py-8">
-                    <Loader2 className="h-6 w-6 animate-spin text-primary-600" />
-                    <span className="ml-2 text-surface-500">Loading preferences...</span>
-                  </div>
-                ) : (
-                  <form onSubmit={handleNotificationsSubmit} className="space-y-6">
-                    <div>
-                      <h4 className="mb-4 font-medium">Delivery Methods</h4>
-                      <div className="space-y-3">
-                        {[
-                          {
-                            key: 'email_enabled' as const,
-                            label: 'Email Notifications',
-                            desc: 'Receive notifications via email',
-                          },
-                          {
-                            key: 'push_enabled' as const,
-                            label: 'Push Notifications',
-                            desc: 'Receive browser push notifications',
-                          },
-                        ].map((item) => (
-                          <label
-                            key={item.key}
-                            className="flex cursor-pointer items-center justify-between rounded-lg p-3 hover:bg-surface-50 dark:hover:bg-surface-800/50"
-                          >
-                            <div className="flex items-center gap-3">
-                              <Bell className="h-5 w-5 text-surface-500" />
-                              <div>
-                                <p className="font-medium">{item.label}</p>
-                                <p className="text-sm text-surface-500">{item.desc}</p>
-                              </div>
-                            </div>
-                            <input
-                              type="checkbox"
-                              checked={notifications[item.key]}
-                              onChange={(event) =>
-                                setNotifications({ ...notifications, [item.key]: event.target.checked })
-                              }
-                              className="h-4 w-4 rounded border-border text-primary-600 focus:ring-primary-500"
-                            />
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div>
-                      <h4 className="mb-4 font-medium">Activity Notifications</h4>
-                      <div className="space-y-3">
-                        {[
-                          { key: 'task_assigned' as const, label: 'Task Assigned', desc: 'When a task is assigned to you' },
-                          { key: 'task_updated' as const, label: 'Task Updated', desc: 'When a task you follow is updated' },
-                          { key: 'comments' as const, label: 'Comments', desc: 'When someone comments on your tasks' },
-                          { key: 'mentions' as const, label: 'Mentions', desc: 'When you are mentioned in a comment' },
-                        ].map((item) => (
-                          <label
-                            key={item.key}
-                            className="flex cursor-pointer items-center justify-between rounded-lg p-3 hover:bg-surface-50 dark:hover:bg-surface-800/50"
-                          >
-                            <div className="flex items-center gap-3">
-                              <MessageSquare className="h-5 w-5 text-surface-500" />
-                              <div>
-                                <p className="font-medium">{item.label}</p>
-                                <p className="text-sm text-surface-500">{item.desc}</p>
-                              </div>
-                            </div>
-                            <input
-                              type="checkbox"
-                              checked={notifications[item.key]}
-                              onChange={(event) =>
-                                setNotifications({ ...notifications, [item.key]: event.target.checked })
-                              }
-                              className="h-4 w-4 rounded border-border text-primary-600 focus:ring-primary-500"
-                            />
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div>
-                      <h4 className="mb-4 font-medium">Digest</h4>
-                      <label className="flex cursor-pointer items-center justify-between rounded-lg p-3 hover:bg-surface-50 dark:hover:bg-surface-800/50">
-                        <div className="flex items-center gap-3">
-                          <Calendar className="h-5 w-5 text-surface-500" />
-                          <div>
-                            <p className="font-medium">Weekly Digest</p>
-                            <p className="text-sm text-surface-500">
-                              Receive a weekly summary of your team&apos;s activity
-                            </p>
-                          </div>
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={notifications.weekly_digest}
-                          onChange={(event) =>
-                            setNotifications({ ...notifications, weekly_digest: event.target.checked })
-                          }
-                          className="h-4 w-4 rounded border-border text-primary-600 focus:ring-primary-500"
-                        />
-                      </label>
-                    </div>
-
-                    <div className="flex justify-end border-t border-border pt-4">
-                      <Button type="submit" loading={isSavingNotifications}>
-                        <Save className="mr-2 h-4 w-4" />
-                        Save Preferences
-                      </Button>
-                    </div>
-                  </form>
-                )}
               </CardContent>
             </Card>
           )}

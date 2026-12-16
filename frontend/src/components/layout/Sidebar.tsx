@@ -16,14 +16,12 @@ export function Sidebar() {
 
   const expanded = mobileSidebarOpen || sidebarOpen
 
-  // A drawer that stays open after navigating is the most annoying mobile bug,
-  // so close it whenever the route changes.
+  // Close the mobile drawer after navigation.
   useEffect(() => {
     setMobileSidebarOpen(false)
   }, [pathname, setMobileSidebarOpen])
 
-  // Escape closes the drawer, and the page behind it should not scroll while
-  // it is open.
+  // Lock page scrolling while the drawer is open and let Escape close it.
   useEffect(() => {
     if (!mobileSidebarOpen) return
 
@@ -53,10 +51,9 @@ export function Sidebar() {
 
   return (
     <>
-      {/* Mobile backdrop */}
       {mobileSidebarOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:hidden"
+          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
           onClick={() => setMobileSidebarOpen(false)}
           aria-hidden="true"
         />
@@ -64,7 +61,7 @@ export function Sidebar() {
 
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex h-screen flex-col border-r border-border bg-background transition-all duration-300 ease-in-out',
+          'fixed inset-y-0 left-0 z-50 flex h-screen flex-col border-r border-border bg-background ',
           'w-64',
           sidebarOpen ? 'lg:w-64' : 'lg:w-16',
           mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
@@ -84,7 +81,6 @@ export function Sidebar() {
             <span className="mx-auto text-lg font-bold text-primary-600 dark:text-primary-400">TP</span>
           )}
 
-          {/* Mobile close button */}
           <Button
             variant="ghost"
             size="icon"
@@ -95,7 +91,6 @@ export function Sidebar() {
             <X className="h-5 w-5" />
           </Button>
 
-          {/* Desktop collapse toggle */}
           <Button
             variant="ghost"
             size="icon"
@@ -115,7 +110,7 @@ export function Sidebar() {
                 key={item.href}
                 href={item.href}
                 aria-current={isActive ? 'page' : undefined}
-                title={!expanded ? item.label : undefined}
+                aria-label={item.label}
                 className={cn(
                   'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
                   !expanded && 'lg:justify-center lg:px-2',

@@ -5,8 +5,19 @@ import uuid
 from app.core.database import get_db
 from app.core.security import verify_access_token
 from app.models.user import User
-from app.services.auth import AuthService
+from app.models.refresh_token import RefreshToken
 from sqlalchemy import select
+
+
+def active_session(user_id: uuid.UUID, session_hash: str | None):
+    # Tokens issued before session tracking stay valid until their original expiry.
+    if session_hash is None:
+        return True
+    return select(RefreshToken.id).where(
+        RefreshToken.user_id == user_id,
+        RefreshToken.token_hash == session_hash,
+        RefreshToken.revoked.is_(False),
+    ).exists()
 
 
 async def get_current_user(
@@ -14,12 +25,9 @@ async def get_current_user(
     access_token: Optional[str] = Cookie(None, alias="access_token"),
     db: AsyncSession = Depends(get_db)
 ) -> User:
-    # OAuth logins keep their tokens inside the NextAuth session, so also accept
-    # a normal Authorization header. Cookie still wins when both are present.
-    if not access_token:
-        header = request.headers.get("Authorization", "")
-        if header.lower().startswith("bearer "):
-            access_token = header[7:].strip()
+    header = request.headers.get("Authorization", "")
+    if header.lower().startswith("bearer "):
+        access_token = header[7:].strip()
 
     if not access_token:
         raise HTTPException(
@@ -36,12 +44,13 @@ async def get_current_user(
             detail="Invalid token"
         )
 
-    auth_service = AuthService(db)
-    user = await auth_service.get_user(user_id)
-    if not user or not user.is_active:
+    user = await db.scalar(select(User).where(
+        User.id == user_id, User.is_active, active_session(user_id, payload.get("session"))
+    ))
+    if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found or inactive"
+            detail="User or session is inactive"
         )
 
     request.state.user = user

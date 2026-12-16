@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback, useState } from 'react'
+import { useEffect, useRef, useCallback, useEffectEvent, useState } from 'react'
 import { useAuth } from './useAuth'
 import { WebSocketEvent } from '@/types'
 
@@ -33,56 +33,9 @@ export function useWebSocket({
 }: UseWebSocketOptions) {
   const { accessToken, isAuthenticated } = useAuth()
   const wsRef = useRef<WebSocket | null>(null)
-  const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null)
-  const reconnectAttempts = useRef(0)
-  const [isConnected, setIsConnected] = useState(false)
-  const maxReconnectAttempts = 5
-  const baseReconnectDelay = 1000
+  const [connectedSocket, setConnectedSocket] = useState<WebSocket | null>(null)
 
-  const getWsUrl = useCallback(() => {
-    if (projectId) {
-      return `${process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:8000'}/api/v1/ws/projects/${projectId}?token=${accessToken}`
-    }
-    if (teamId) {
-      return `${process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:8000'}/api/v1/ws/${teamId}?token=${accessToken}`
-    }
-    return null
-  }, [projectId, teamId, accessToken])
-
-  const connect = useCallback(() => {
-    if (!isAuthenticated || !accessToken) return
-
-    const wsUrl = getWsUrl()
-    if (!wsUrl) return
-
-    const ws = new WebSocket(wsUrl)
-    wsRef.current = ws
-
-    ws.onopen = () => {
-      setIsConnected(true)
-      reconnectAttempts.current = 0
-    }
-
-    ws.onmessage = (event) => {
-      try {
-        const message: WebSocketEvent = JSON.parse(event.data)
-        handleMessage(message)
-      } catch (error) {
-        console.error('Failed to parse WebSocket message:', error)
-      }
-    }
-
-    ws.onclose = () => {
-      setIsConnected(false)
-      attemptReconnect()
-    }
-
-    ws.onerror = (error) => {
-      console.error('WebSocket error:', error)
-    }
-  }, [isAuthenticated, accessToken, getWsUrl])
-
-  const handleMessage = (message: WebSocketEvent) => {
+  const handleMessage = useEffectEvent((message: WebSocketEvent) => {
     switch (message.event) {
       case 'task:created':
         onTaskCreated?.(message.data)
@@ -117,24 +70,51 @@ export function useWebSocket({
       case 'pong':
         break
       default:
-        console.log('Unknown WebSocket event:', message.event)
+        break
     }
-  }
+  })
 
-  const attemptReconnect = useCallback(() => {
-    if (reconnectAttempts.current >= maxReconnectAttempts) {
-      console.error('Max reconnect attempts reached')
-      return
+  useEffect(() => {
+    if (!isAuthenticated || !accessToken || (!projectId && !teamId)) return
+    const base = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:8000'
+    const room = projectId ? '/projects/' + projectId : '/' + teamId
+    let attempts = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let stopped = false
+
+    function connect() {
+      const socket = new WebSocket(base + '/api/v1/ws' + room, ['teampulse', 'bearer.' + accessToken])
+      wsRef.current = socket
+      socket.onopen = () => {
+        attempts = 0
+        setConnectedSocket(socket)
+      }
+      socket.onmessage = (event) => {
+        try {
+          handleMessage(JSON.parse(event.data))
+        } catch {
+          // Ignore messages we can't parse so the connection stays open.
+        }
+      }
+      socket.onclose = (event) => {
+        setConnectedSocket((current) => current === socket ? null : current)
+        if (!stopped && event.code !== 1008 && attempts < 5) {
+          timer = setTimeout(connect, 1000 * 2 ** attempts)
+          attempts += 1
+        }
+      }
     }
 
-    const delay = baseReconnectDelay * Math.pow(2, reconnectAttempts.current)
-    reconnectTimeoutRef.current = setTimeout(() => {
-      reconnectAttempts.current++
-      connect()
-    }, delay)
-  }, [connect])
+    connect()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+      wsRef.current?.close()
+      wsRef.current = null
+    }
+  }, [isAuthenticated, accessToken, projectId, teamId])
 
-  const send = useCallback((event: string, data: any) => {
+  const send = useCallback((event: string, data: unknown) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ event, data }))
     }
@@ -148,23 +128,5 @@ export function useWebSocket({
     send('ping', { timestamp: Date.now() })
   }, [send])
 
-  useEffect(() => {
-    connect()
-
-    return () => {
-      if (reconnectTimeoutRef.current) {
-        clearTimeout(reconnectTimeoutRef.current)
-      }
-      if (wsRef.current) {
-        wsRef.current.close()
-      }
-    }
-  }, [connect])
-
-  return {
-    isConnected,
-    send,
-    setPresence,
-    ping,
-  }
+  return { isConnected: Boolean(isAuthenticated && connectedSocket), send, setPresence, ping }
 }

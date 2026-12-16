@@ -1,7 +1,7 @@
 'use client'
 
 import { useParams, useRouter } from 'next/navigation'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { projectsApi, tasksApi, aiApi, teamsApi } from '@/lib/api'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
@@ -36,11 +36,7 @@ export default function ProjectAnalyticsPage() {
     enabled: !!projectId,
   })
 
-  const { data: insights } = useQuery({
-    queryKey: ['insights', projectId],
-    queryFn: () => aiApi.projectInsights(projectId),
-    enabled: !!projectId,
-  })
+  const summary = useMutation({ mutationFn: () => aiApi.projectInsights(projectId) })
 
   const { data: team } = useQuery({
     queryKey: ['team', teamId],
@@ -82,8 +78,7 @@ export default function ProjectAnalyticsPage() {
     count: allTasks.filter((task) => task.status === status.value).length,
   }))
 
-  // The task list does not embed assignees, so resolve ids through the team's
-  // member list and fall back to a short id label when someone has left.
+  // Use the team member list to turn assignee IDs into display names.
   const nameById = (team?.members || []).reduce<Record<string, string>>((acc, member) => {
     acc[member.user_id] = member.user_full_name
     return acc
@@ -107,7 +102,6 @@ export default function ProjectAnalyticsPage() {
     }, {})
   ).sort((a, b) => b.tasks - a.tasks)
 
-  const aiSummary = (insights?.ai_summary as string) || 'No AI summary available yet.'
 
   return (
     <div className="p-6 space-y-6">
@@ -186,10 +180,19 @@ export default function ProjectAnalyticsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>AI summary</CardTitle>
+          <CardTitle>Standup summary</CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="text-surface-700 dark:text-surface-300">{aiSummary}</p>
+          <Button variant="outline" loading={summary.isPending} onClick={() => summary.mutate()}>
+            {summary.isPending ? 'Generating summary' : 'Generate standup summary'}
+          </Button>
+          {summary.isError && <p role="alert" className="mt-3">Could not load the summary. Please try again.</p>}
+          {summary.data && (
+            <div className="mt-3 space-y-1" aria-live="polite">
+              <p className="text-sm font-semibold">{summary.data.summary_source === 'ai' ? 'AI-generated' : 'Rule-based summary'}</p>
+              <p>{summary.data.ai_summary}</p>
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>
