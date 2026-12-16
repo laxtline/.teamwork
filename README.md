@@ -31,11 +31,13 @@ I host the web app on Vercel and the two APIs on Render. If the first sign-in ta
 - On the five-column board, I can find tasks by title or priority and move them by dragging or using the status menu.
 - With the same board open in two sessions, I see task changes arrive through WebSockets.
 - On a task's detail page, I can leave comments and see its activity history.
-- My dashboard shows assigned and overdue work. In project analytics I can check workload, status counts, and delivered points.
-- In Analytics, I can generate a standup summary. If Groq is unavailable, the page labels the rule-based summary.
+- My dashboard shows live counts for my assigned tasks, including what's overdue and due soon. Project Analytics uses the project's tasks to show workload, status counts, and delivered points.
+- I open a project, choose **Analytics**, and select **Generate standup summary**. If Groq is unavailable, the page shows a labeled rule-based summary.
 - In Settings, I can update my profile and theme or change my password while signed in.
 
 I left password reset and notification delivery out of the demo. The Google and GitHub sign-in options require their own provider setup.
+
+The priority-scoring API returns an estimate on request. Saving score history is still open.
 
 ## Folder structure
 
