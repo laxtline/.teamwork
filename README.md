@@ -167,7 +167,7 @@ I use these published screenshots to show the hosted demo. I keep my newer local
 
 ## Tests
 
-My latest local check passed the production frontend build, type checking, 29 frontend tests, 15 backend integration tests, 6 AI-service tests, and 6 Chromium tests. ESLint reported two warnings. I ran the integration and browser checks with disposable PostgreSQL and a Redis-compatible server. I also validated the local and test Compose configs.
+My latest local check passed the production frontend build, type checking, 29 frontend tests, 16 backend integration tests, 6 AI-service tests, and 6 Chromium tests. ESLint reported two warnings. I ran the integration and browser checks with disposable PostgreSQL and a Redis-compatible server. I also validated the local and test Compose configs.
 
 - I run `npm exec vitest run`, `npm run type-check`, `npm run lint`, and `npm run build` from `frontend/`.
 - For [backend integration tests](backend/tests/integration/), I start Postgres and Redis with `docker compose -f docker-compose.test.yml up -d postgres redis`. I set `TEST_DATABASE_URL` for the `teampulse_test` database on local port 5433 using the test Compose credentials, and `TEST_REDIS_URL` for local port 6380. Then I install `requirements-dev.txt` and run `python -m pytest -q` from `backend/`.
