@@ -141,14 +141,14 @@ function LoginForm() {
           </form>
 
           {(providers.includes('google') || providers.includes('github')) && (
-            <div className="flex flex-wrap gap-2">
+            <div className="flex w-full gap-2">
               {providers.includes('google') && (
-                <Button variant="outline" onClick={() => handleOAuthSignIn('google')} disabled={isLoading}>
+                <Button variant="outline" className="flex-1" onClick={() => handleOAuthSignIn('google')} disabled={isLoading}>
                   <Chrome className="mr-2 h-4 w-4" /> Google
                 </Button>
               )}
               {providers.includes('github') && (
-                <Button variant="outline" onClick={() => handleOAuthSignIn('github')} disabled={isLoading}>
+                <Button variant="outline" className="flex-1" onClick={() => handleOAuthSignIn('github')} disabled={isLoading}>
                   <Github className="mr-2 h-4 w-4" /> GitHub
                 </Button>
               )}
