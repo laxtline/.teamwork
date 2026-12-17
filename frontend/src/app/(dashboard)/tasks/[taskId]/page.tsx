@@ -15,7 +15,7 @@ import { ArrowLeft, MoreHorizontal, Edit, Trash2, MessageSquare, Calendar, GitBr
 import { TASK_STATUSES } from '@/lib/constants'
 import { Task, Comment } from '@/types'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
-import { formatRelativeTime, getStatusColor, getPriorityColor, cn, apiErrorMessage } from '@/lib/utils'
+import { formatDate, formatRelativeTime, getStatusColor, getPriorityColor, cn, apiErrorMessage } from '@/lib/utils'
 import { useState } from 'react'
 import { useWebSocket } from '@/hooks/useWebSocket'
 import { useSession } from 'next-auth/react'
@@ -265,7 +265,7 @@ export default function TaskDetailPage() {
                   <label className="text-xs font-medium text-surface-500 uppercase tracking-wider">Due Date</label>
                   <div className="mt-1 flex items-center gap-2 text-surface-700 dark:text-surface-300">
                     <Calendar className="h-4 w-4" />
-                    <span>{formatRelativeTime(task.due_date)}</span>
+                    <span>{formatDate(task.due_date)}</span>
                   </div>
                 </div>
               )}

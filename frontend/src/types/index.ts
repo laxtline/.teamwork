@@ -19,6 +19,8 @@ export interface Team {
   owner_id: string
   created_at: string
   updated_at: string
+  /** Present on the teams returned by /auth/me. */
+  role?: string
   members?: TeamMember[]
   projects?: Project[]
 }

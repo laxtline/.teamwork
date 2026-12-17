@@ -1,5 +1,6 @@
 'use client'
 
+import { useEffect } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -9,7 +10,8 @@ import { Input } from '@/components/ui/Input'
 import { Textarea } from '@/components/ui/Textarea'
 import { projectsApi } from '@/lib/api'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
+import { apiErrorMessage } from '@/lib/utils'
+import { useUIStore } from '@/store/uiStore'
 
 const projectSchema = z.object({
   name: z.string().min(1, 'Project name is required').max(255),
@@ -33,13 +35,14 @@ interface ProjectModalProps {
 
 export function ProjectModal({ teamId, isOpen, onClose, project }: ProjectModalProps) {
   const queryClient = useQueryClient()
+  const addToast = useUIStore((state) => state.addToast)
+  const isEditing = !!project
 
   const {
     register,
     handleSubmit,
     formState: { errors },
     reset,
-    setValue,
   } = useForm<ProjectFormData>({
     resolver: zodResolver(projectSchema),
     defaultValues: {
@@ -49,49 +52,61 @@ export function ProjectModal({ teamId, isOpen, onClose, project }: ProjectModalP
     },
   })
 
+  useEffect(() => {
+    if (!isOpen) return
+    reset({
+      name: project?.name ?? '',
+      key_prefix: project?.key_prefix ?? '',
+      description: project?.description ?? '',
+    })
+  }, [isOpen, project, reset])
+
   const createMutation = useMutation({
     mutationFn: (data: ProjectFormData) => projectsApi.create(teamId, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['teams', teamId] })
+      queryClient.invalidateQueries({ queryKey: ['teams'] })
       queryClient.invalidateQueries({ queryKey: ['projects', teamId] })
-      toast.success('Project created successfully')
+      addToast({ type: 'success', message: 'Project created successfully' })
       reset()
       onClose()
     },
-    onError: () => {
-      toast.error('Failed to create project')
+    onError: (error) => {
+      addToast({ type: 'error', message: apiErrorMessage(error, 'Failed to create project') })
     },
   })
 
   const updateMutation = useMutation({
-    mutationFn: (data: ProjectFormData) => projectsApi.update(teamId, project!.id, data),
+    mutationFn: (data: ProjectFormData) =>
+      projectsApi.update(teamId, project!.id, {
+        name: data.name,
+        description: data.description,
+      }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['teams', teamId] })
+      queryClient.invalidateQueries({ queryKey: ['teams'] })
       queryClient.invalidateQueries({ queryKey: ['projects', teamId] })
-      toast.success('Project updated successfully')
+      addToast({ type: 'success', message: 'Project updated successfully' })
       reset()
       onClose()
     },
-    onError: () => {
-      toast.error('Failed to update project')
+    onError: (error) => {
+      addToast({ type: 'error', message: apiErrorMessage(error, 'Failed to update project') })
     },
   })
 
-  const isEditing = !!project
   const isLoading = createMutation.isPending || updateMutation.isPending
 
   const handleSubmitForm = async (data: ProjectFormData) => {
-    if (isEditing) {
-      await updateMutation.mutateAsync(data)
-    } else {
-      await createMutation.mutateAsync(data)
+    try {
+      if (isEditing) {
+        await updateMutation.mutateAsync(data)
+      } else {
+        await createMutation.mutateAsync(data)
+      }
+    } catch {
+      // The mutation onError handler already shows the error toast.
     }
-  }
-
-  if (isEditing && project) {
-    setValue('name', project.name)
-    setValue('key_prefix', project.key_prefix)
-    setValue('description', project.description || '')
   }
 
   return (
@@ -114,8 +129,12 @@ export function ProjectModal({ teamId, isOpen, onClose, project }: ProjectModalP
           placeholder="WEB, MOB, API"
           error={errors.key_prefix?.message}
           {...register('key_prefix')}
+          disabled={isEditing}
           maxLength={10}
         />
+        {isEditing && (
+          <p className="-mt-2 text-xs text-surface-500">Key prefix cannot be changed after creation.</p>
+        )}
 
         <div>
           <label className="label">Description (optional)</label>

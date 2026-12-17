@@ -121,6 +121,16 @@ def test_member_cannot_delete_team_or_promote_self(api, workspace):
     assert next(member for member in data["members"] if member["user_id"] == bob["id"])["role"] == "member"
 
 
+def test_member_can_leave_but_owner_cannot_leave(api, workspace):
+    alice, bob, eve, team, _, _, _ = workspace
+    path = f"/api/v1/teams/{team}/members"
+    assert api.delete(f"{path}/{alice['id']}", headers=alice["headers"]).status_code == 403
+    assert api.delete(f"{path}/{bob['id']}", headers=eve["headers"]).status_code == 403
+    assert api.delete(f"{path}/{bob['id']}", headers=bob["headers"]).status_code == 204
+    data = api.get(f"/api/v1/teams/{team}", headers=alice["headers"]).json()
+    assert all(member["user_id"] != bob["id"] for member in data["members"])
+
+
 def test_rejects_external_assignee_and_wrong_parent(api, workspace):
     alice, bob, eve, team, other_team, project, other_project = workspace
     task = create_task(api, alice, project, assignee_id=bob["id"])

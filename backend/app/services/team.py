@@ -152,14 +152,12 @@ class TeamService:
         if not team:
             raise NotFoundError("Team", team_id)
 
-        if not await self._is_owner_or_admin(team_id, user_id):
+        is_self = target_user_id == user_id
+        if not is_self and not await self._is_owner_or_admin(team_id, user_id):
             raise ForbiddenError("Only owner or admin can remove members")
 
         if target_user_id == team.owner_id:
             raise ForbiddenError("Cannot remove owner")
-
-        if target_user_id == user_id and team.owner_id != user_id:
-            raise ForbiddenError("Cannot remove yourself unless you are owner")
 
         member_result = await self.db.execute(
             select(TeamMember).where(TeamMember.team_id == team_id, TeamMember.user_id == target_user_id)

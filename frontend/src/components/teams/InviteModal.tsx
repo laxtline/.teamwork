@@ -33,9 +33,13 @@ export function InviteModal({ isOpen, onClose, onSubmit, isLoading }: InviteModa
   })
 
   const handleSubmitForm = async (data: InviteFormData) => {
-    await onSubmit(data)
-    reset()
-    onClose()
+    try {
+      await onSubmit(data)
+      reset()
+      onClose()
+    } catch {
+      // The parent mutation reports the error and keeps the modal open.
+    }
   }
 
   return (

@@ -1,31 +1,33 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useParams } from 'next/navigation'
+import { useParams, useRouter } from 'next/navigation'
+import { useSession } from 'next-auth/react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { teamsApi, projectsApi } from '@/lib/api'
+import { teamsApi } from '@/lib/api'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { MemberTable } from '@/components/teams/MemberTable'
 import { InviteModal } from '@/components/teams/InviteModal'
-import { CreateTeamModal } from '@/components/teams/CreateTeamModal'
 import { ProjectModal } from '@/components/teams/ProjectModal'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Badge } from '@/components/ui/Badge'
 import { Avatar } from '@/components/ui/Avatar'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/Tabs'
-import { Plus, Users, FolderKanban, Settings, MoreHorizontal } from 'lucide-react'
-import { getRoleColor } from '@/lib/utils'
-import { Team, TeamMember, Project } from '@/types'
+import { Plus, FolderKanban, Settings } from 'lucide-react'
+import { apiErrorMessage, getRoleColor } from '@/lib/utils'
+import { Team, Project } from '@/types'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
+import { useUIStore } from '@/store/uiStore'
 
 export default function TeamDetailPage() {
   const params = useParams()
   const teamId = params.teamId as string
   const queryClient = useQueryClient()
+  const { data: session } = useSession()
+  const addToast = useUIStore((state) => state.addToast)
   const [isInviteOpen, setIsInviteOpen] = useState(false)
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false)
   const [isProjectModalOpen, setIsProjectModalOpen] = useState(false)
   const [editingProject, setEditingProject] = useState<Project | null>(null)
 
@@ -46,6 +48,10 @@ export default function TeamDetailPage() {
       teamsApi.updateMember(team?.id ?? teamId, userId, { role }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['teams', teamId] })
+      addToast({ type: 'success', message: 'Member role updated' })
+    },
+    onError: (error) => {
+      addToast({ type: 'error', message: apiErrorMessage(error, 'Could not update the member role') })
     },
   })
 
@@ -53,6 +59,10 @@ export default function TeamDetailPage() {
     mutationFn: (userId: string) => teamsApi.removeMember(team?.id ?? teamId, userId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['teams', teamId] })
+      addToast({ type: 'success', message: 'Member removed from team' })
+    },
+    onError: (error) => {
+      addToast({ type: 'error', message: apiErrorMessage(error, 'Could not remove the member') })
     },
   })
 
@@ -62,8 +72,28 @@ export default function TeamDetailPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['teams', teamId] })
       setIsInviteOpen(false)
+      addToast({ type: 'success', message: 'Member added to the team' })
+    },
+    onError: (error) => {
+      addToast({ type: 'error', message: apiErrorMessage(error, 'Could not add the member') })
     },
   })
+
+  const currentUserId = session?.user?.id ?? ''
+  const currentUserRole =
+    team?.members?.find((member) => member.user_id === currentUserId)?.role ?? 'viewer'
+  const isOwner = currentUserRole === 'owner'
+  const canManageTeam = isOwner || currentUserRole === 'admin'
+
+  // Deep links such as /teams/<id>?tab=settings from the team card menu.
+  useEffect(() => {
+    if (!team || !canManageTeam) return
+    if (new URLSearchParams(window.location.search).get('tab') !== 'settings') return
+    const tab = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+      (button) => button.textContent?.trim() === 'Settings'
+    )
+    tab?.click()
+  }, [team, canManageTeam])
 
   if (isLoading) {
     return (
@@ -81,8 +111,6 @@ export default function TeamDetailPage() {
     )
   }
 
-  const isOwner = team.owner_id === team.members?.find(m => m.user_id === team.owner_id)?.user_id
-
   return (
     <div className="p-6 space-y-6">
       <PageHeader
@@ -90,24 +118,27 @@ export default function TeamDetailPage() {
         description={team.description || 'Team workspace for collaboration'}
         action={
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => setIsInviteOpen(true)}>
+            {canManageTeam && (
+              <Button variant="outline" onClick={() => setIsInviteOpen(true)}>
+                <Plus className="h-4 w-4 mr-2" />
+                Invite Member
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              onClick={() => {
+                setEditingProject(null)
+                setIsProjectModalOpen(true)
+              }}
+            >
               <Plus className="h-4 w-4 mr-2" />
-              Invite Member
+              New Project
             </Button>
-            {isOwner && (
-              <>
-                <Button variant="outline" onClick={() => {
-                  setEditingProject(null)
-                  setIsProjectModalOpen(true)
-                }}>
-                  <Plus className="h-4 w-4 mr-2" />
-                  New Project
-                </Button>
-                <Button variant="outline" onClick={() => setIsSettingsOpen(true)}>
-                  <Settings className="h-4 w-4 mr-2" />
-                  Settings
-                </Button>
-              </>
+            {canManageTeam && (
+              <Button variant="outline" onClick={() => setIsSettingsOpenViaTab()}>
+                <Settings className="h-4 w-4 mr-2" />
+                Settings
+              </Button>
             )}
           </div>
         }
@@ -118,7 +149,7 @@ export default function TeamDetailPage() {
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="projects">Projects</TabsTrigger>
           <TabsTrigger value="members">Members</TabsTrigger>
-          {isOwner && <TabsTrigger value="settings">Settings</TabsTrigger>}
+          {canManageTeam && <TabsTrigger value="settings">Settings</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="overview">
@@ -213,15 +244,13 @@ export default function TeamDetailPage() {
 
         <TabsContent value="projects">
           <div className="flex justify-end mb-4">
-            {isOwner && (
-              <Button onClick={() => {
-                setEditingProject(null)
-                setIsProjectModalOpen(true)
-              }}>
-                <Plus className="h-4 w-4 mr-2" />
-                New Project
-              </Button>
-            )}
+            <Button onClick={() => {
+              setEditingProject(null)
+              setIsProjectModalOpen(true)
+            }}>
+              <Plus className="h-4 w-4 mr-2" />
+              New Project
+            </Button>
           </div>
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {team.projects?.map((project) => (
@@ -251,42 +280,16 @@ export default function TeamDetailPage() {
         <TabsContent value="members">
           <MemberTable
             members={team.members || []}
-            currentUserId=""
-            currentUserRole="owner"
+            currentUserId={currentUserId}
+            currentUserRole={currentUserRole}
             onUpdateRole={(userId, role) => updateMemberMutation.mutate({ userId, role })}
             onRemoveMember={(userId) => removeMemberMutation.mutate(userId)}
           />
         </TabsContent>
 
-        {isOwner && (
+        {canManageTeam && (
           <TabsContent value="settings">
-            <Card>
-              <CardHeader>
-                <CardTitle>Team Settings</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div>
-                  <label className="label">Team Name</label>
-                  <input
-                    defaultValue={team.name}
-                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="label">Description</label>
-                  <textarea
-                    defaultValue={team.description || ''}
-                    rows={3}
-                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                  />
-                </div>
-                <div className="border-t border-border pt-4">
-                  <h4 className="font-medium text-red-600 mb-2">Danger Zone</h4>
-                  <p className="text-sm text-surface-500 mb-4">Deleting this team will permanently remove all projects, tasks, and member data.</p>
-                  <Button variant="destructive">Delete Team</Button>
-                </div>
-              </CardContent>
-            </Card>
+            <TeamSettingsForm team={team} isOwner={isOwner} />
           </TabsContent>
         )}
       </Tabs>
@@ -308,5 +311,104 @@ export default function TeamDetailPage() {
         project={editingProject || undefined}
       />
     </div>
+  )
+
+  function setIsSettingsOpenViaTab() {
+    const tab = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+      (button) => button.textContent?.trim() === 'Settings'
+    )
+    tab?.click()
+  }
+
+}
+
+function TeamSettingsForm({ team, isOwner }: { team: Team; isOwner: boolean }) {
+  const router = useRouter()
+  const queryClient = useQueryClient()
+  const addToast = useUIStore((state) => state.addToast)
+  const [name, setName] = useState(team.name)
+  const [description, setDescription] = useState(team.description || '')
+
+  const updateMutation = useMutation({
+    mutationFn: () => teamsApi.update(team.id, { name: name.trim(), description }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['teams', team.id] })
+      queryClient.invalidateQueries({ queryKey: ['teams'] })
+      addToast({ type: 'success', message: 'Team updated' })
+    },
+    onError: (error) => {
+      addToast({ type: 'error', message: apiErrorMessage(error, 'Could not update the team') })
+    },
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: () => teamsApi.delete(team.id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['teams'] })
+      addToast({ type: 'success', message: 'Team deleted' })
+      router.push('/teams')
+    },
+    onError: (error) => {
+      addToast({ type: 'error', message: apiErrorMessage(error, 'Could not delete the team') })
+    },
+  })
+
+  const handleDelete = () => {
+    if (window.confirm(`Delete "${team.name}"? All projects, tasks and member data in it will be removed.`)) {
+      deleteMutation.mutate()
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Team Settings</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div>
+          <label htmlFor="team-name" className="label">Team Name</label>
+          <input
+            id="team-name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            maxLength={255}
+            className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+          />
+        </div>
+        <div>
+          <label htmlFor="team-description" className="label">Description</label>
+          <textarea
+            id="team-description"
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            maxLength={1000}
+            rows={3}
+            className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+          />
+        </div>
+        <div>
+          <Button
+            onClick={() => updateMutation.mutate()}
+            loading={updateMutation.isPending}
+            disabled={!name.trim()}
+          >
+            Save Changes
+          </Button>
+        </div>
+        <div className="border-t border-border pt-4">
+          <h4 className="font-medium text-red-600 mb-2">Danger Zone</h4>
+          <p className="text-sm text-surface-500 mb-4">
+            Deleting this team will permanently remove all projects, tasks, and member data.
+          </p>
+          {isOwner ? (
+            <Button variant="destructive" onClick={handleDelete} loading={deleteMutation.isPending}>
+              Delete Team
+            </Button>
+          ) : (
+            <p className="text-sm text-surface-500">Only the team owner can delete this team.</p>
+          )}
+        </div>
+      </CardContent>
+    </Card>
   )
 }

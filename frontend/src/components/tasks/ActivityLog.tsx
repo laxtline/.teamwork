@@ -33,7 +33,6 @@ const actionIcons: Record<string, string> = {
 export function ActivityLog({ activities }: ActivityLogProps) {
   return (
     <div className="space-y-3">
-      <h3 className="text-lg font-semibold">Activity Log</h3>
       {activities.length === 0 ? (
         <p className="text-center text-surface-500 py-8">No activity yet</p>
       ) : (

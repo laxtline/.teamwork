@@ -32,9 +32,13 @@ export function CreateTeamModal({ isOpen, onClose, onSubmit, isLoading }: Create
   })
 
   const handleSubmitForm = async (data: CreateTeamFormData) => {
-    await onSubmit(data)
-    reset()
-    onClose()
+    try {
+      await onSubmit(data)
+      reset()
+      onClose()
+    } catch {
+      // The parent mutation reports the error and keeps the modal open.
+    }
   }
 
   return (
