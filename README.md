@@ -134,7 +134,7 @@ I use the root [`.env.example`](.env.example) for Compose. There are separate ex
 
 ## Demo login credentials
 
-**FOR DEMO ONLY.** I use shared demo accounts on the live app.
+**FOR DEMO ONLY.** All accounts listed below are demo IDs for the live app, not real users.
 
 | Role | Email | Password |
 | --- | --- | --- |
