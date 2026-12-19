@@ -134,11 +134,14 @@ I use the root [`.env.example`](.env.example) for Compose. There are separate ex
 
 ## Demo login credentials
 
-**FOR DEMO ONLY.** I use a shared, seeded team-member account to show the live app.
+**FOR DEMO ONLY.** I use shared demo accounts on the live app.
 
 | Role | Email | Password |
 | --- | --- | --- |
-| Team member | `rohan@teampulse.ac` | `Passcode@9938` |
+| Owner (Acme Corp) | `arjun@teampulse.ac` | `Passcode@9938` |
+| Admin (Acme Corp) | `admin@teampulse.ac` | `Passcode@9938` |
+| Member (Acme Corp) | `priya@teampulse.ac` | `Passcode@9938` |
+| Member (Acme Corp) | `rohan@teampulse.ac` | `Passcode@9938` |
 
 I only use sample data in this workspace. For a two-person walkthrough with your own tasks, register two test users locally, add the second user to the team, then open the same project in separate browser sessions. Move a card to Review in one session and watch the other board update.
 
