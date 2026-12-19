@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const mockInstance = {
   get: vi.fn(),
@@ -119,6 +119,68 @@ describe('API Client', () => {
         project_velocity: 12,
       })
       expect(result).toEqual(mockPrediction)
+    })
+  })
+
+  describe('API wake-up helpers', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    })
+
+    it('reports ready when /health responds ok', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true })
+      vi.stubGlobal('fetch', fetchMock)
+
+      const { pingApi } = await import('./api')
+
+      await expect(pingApi()).resolves.toBe(true)
+      expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/health$/)
+    })
+
+    it('reports not ready when the API cannot be reached', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network down')))
+
+      const { pingApi } = await import('./api')
+
+      await expect(pingApi()).resolves.toBe(false)
+    })
+
+    it('polls while the API wakes up and reports when it is ready', async () => {
+      vi.useFakeTimers()
+      const fetchMock = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('asleep'))
+        .mockRejectedValueOnce(new Error('still asleep'))
+        .mockResolvedValue({ ok: true })
+      vi.stubGlobal('fetch', fetchMock)
+
+      const { waitForApiReady } = await import('./api')
+      const onWaiting = vi.fn()
+      const onReady = vi.fn()
+
+      const promise = waitForApiReady({ onWaiting, onReady, maxWaitMs: 10_000 })
+      await vi.advanceTimersByTimeAsync(2_500)
+      await vi.advanceTimersByTimeAsync(2_500)
+
+      await expect(promise).resolves.toBe(true)
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+      expect(onWaiting).toHaveBeenCalledTimes(1)
+      expect(onReady).toHaveBeenCalledTimes(1)
+    })
+
+    it('gives up after the maximum wait', async () => {
+      vi.useFakeTimers()
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('asleep')))
+
+      const { waitForApiReady } = await import('./api')
+
+      const promise = waitForApiReady({ maxWaitMs: 5_000 })
+      await vi.advanceTimersByTimeAsync(2_500)
+      await vi.advanceTimersByTimeAsync(2_500)
+      await vi.advanceTimersByTimeAsync(2_500)
+
+      await expect(promise).resolves.toBe(false)
     })
   })
 })

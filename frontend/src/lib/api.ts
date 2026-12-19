@@ -13,6 +13,7 @@ import type {
 } from '@/types'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+const API_ORIGIN = API_URL.replace(/\/+$/, '')
 
 export const api = axios.create({
   baseURL: `${API_URL}/api/v1`,
@@ -22,6 +23,43 @@ export const api = axios.create({
     'Content-Type': 'application/json',
   },
 })
+
+// The hosted API sleeps on the free tier, so wake it before submitting a password.
+export async function pingApi(timeoutMs = 4_000): Promise<boolean> {
+  try {
+    const response = await fetch(`${API_ORIGIN}/health`, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    return response.ok
+  } catch {
+    return false
+  }
+}
+
+export async function waitForApiReady({
+  onWaiting,
+  onReady,
+  maxWaitMs = 90_000,
+}: {
+  onWaiting?: () => void
+  onReady?: () => void
+  maxWaitMs?: number
+} = {}): Promise<boolean> {
+  if (await pingApi(3_500)) return true
+
+  onWaiting?.()
+  const deadline = Date.now() + maxWaitMs
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 2_500))
+    if (await pingApi()) {
+      onReady?.()
+      return true
+    }
+  }
+  return false
+}
 
 // Cache the token briefly to avoid a session lookup on every API call.
 let tokenCache: { value: string | null; at: number } = {

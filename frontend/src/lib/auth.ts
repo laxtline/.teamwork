@@ -1,8 +1,17 @@
-import NextAuth from 'next-auth'
+import NextAuth, { CredentialsSignin } from 'next-auth'
 import Credentials from 'next-auth/providers/credentials'
 import Google from 'next-auth/providers/google'
 import GitHub from 'next-auth/providers/github'
 import { JWT } from 'next-auth/jwt'
+
+// Distinct codes so the login page does not blame the password when the API is asleep.
+class BackendUnavailableSignin extends CredentialsSignin {
+  code = 'backend_unavailable'
+}
+
+class RateLimitedSignin extends CredentialsSignin {
+  code = 'rate_limited'
+}
 
 // From inside Docker, reach the backend at its internal service URL.
 const API_URL = process.env.BACKEND_INTERNAL_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
@@ -110,13 +119,20 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         const email = String(credentials.email)
         const password = String(credentials.password)
 
-        const response = await fetchBackend('/api/v1/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password }),
-        }).catch(() => null)
+        let response: Response
+        try {
+          response = await fetchBackend('/api/v1/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password }),
+          })
+        } catch {
+          throw new BackendUnavailableSignin()
+        }
 
-        if (!response || !response.ok) return null
+        if (response.status === 429) throw new RateLimitedSignin()
+        if (response.status >= 500) throw new BackendUnavailableSignin()
+        if (!response.ok) return null
 
         const data = await response.json()
 

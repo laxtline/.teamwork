@@ -7,7 +7,7 @@ import { z } from 'zod'
 import Link from 'next/link'
 import { getProviders, signIn } from 'next-auth/react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { clearTokenCache } from '@/lib/api'
+import { clearTokenCache, pingApi, waitForApiReady } from '@/lib/api'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card'
@@ -34,6 +34,12 @@ function LoginForm() {
 
   const [isLoading, setIsLoading] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [formNotice, setFormNotice] = useState<string | null>(null)
+
+  // Start waking a sleeping API while the user is still typing.
+  useEffect(() => {
+    void pingApi(15_000)
+  }, [])
 
   const {
     register,
@@ -46,7 +52,21 @@ function LoginForm() {
   const handleSubmitForm = async (data: LoginFormData) => {
     setIsLoading(true)
     setFormError(null)
+    setFormNotice(null)
     try {
+      // The API sleeps when idle on the free tier; wait for it before spending a login attempt.
+      const ready = await waitForApiReady({
+        onWaiting: () =>
+          setFormNotice(
+            'The TeamPulse API is waking up from sleep. This can take up to a minute — sign-in will continue automatically.'
+          ),
+        onReady: () => setFormNotice(null),
+      })
+      if (!ready) {
+        setFormError('The TeamPulse API is not responding right now. Please try again in a minute.')
+        return
+      }
+
       // Make the login request through NextAuth so the backend counts each attempt once.
       const result = await signIn('credentials', {
         email: data.email,
@@ -56,7 +76,13 @@ function LoginForm() {
       })
 
       if (result?.error) {
-        setFormError('Invalid email or password')
+        if (result.code === 'rate_limited') {
+          setFormError('Too many sign-in attempts. Please wait a few minutes and try again.')
+        } else if (result.code === 'backend_unavailable') {
+          setFormError('The TeamPulse API is still waking up. Please try again in a few seconds.')
+        } else {
+          setFormError('Invalid email or password')
+        }
       } else {
         clearTokenCache()
         router.push(callbackUrl)
@@ -65,6 +91,7 @@ function LoginForm() {
     } catch (error) {
       setFormError('Could not sign in right now. Please try again.')
     } finally {
+      setFormNotice(null)
       setIsLoading(false)
     }
   }
@@ -112,6 +139,11 @@ function LoginForm() {
           {errorMessage && (
             <div className="p-3 rounded-md bg-red-50 text-red-600 text-sm dark:bg-red-900/20 dark:text-red-400">
               {errorMessage}
+            </div>
+          )}
+          {!errorMessage && formNotice && (
+            <div className="p-3 rounded-md bg-blue-50 text-blue-700 text-sm dark:bg-blue-900/20 dark:text-blue-300">
+              {formNotice}
             </div>
           )}
 
