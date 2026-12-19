@@ -10,7 +10,7 @@ I wanted to understand what happens after a button in React sends a request. A s
 
 [Open the hosted demo](https://team-pulse-lilac.vercel.app/login) · [Demo login](#demo-login-credentials) · [Run locally](#how-to-run-locally) · [Screenshots](#screenshots)
 
-I host the web app on Vercel and the two APIs on Render. If the first sign-in takes a little longer, give the API a moment to start. My [API readiness check](https://teampulse-api-ep2v.onrender.com/health/ready) checks the database and Redis. I've linked the published screenshots below so you can look around before signing in.
+I host the web app on Vercel and the two APIs on Render. The free-tier API sleeps after a quiet spell, so the login page wakes it automatically and the first sign-in can take up to a minute. My [API readiness check](https://teampulse-api-ep2v.onrender.com/health/ready) checks the database and Redis. I've linked the published screenshots below so you can look around before signing in.
 
 ## Tech stack
 
@@ -167,7 +167,7 @@ I use these published screenshots to show the hosted demo. I keep my newer local
 
 ## Tests
 
-My latest local check passed the production frontend build, type checking, 29 frontend tests, 16 backend integration tests, 6 AI-service tests, and 6 Chromium tests. ESLint reported two warnings. I ran the integration and browser checks with disposable PostgreSQL and a Redis-compatible server. I also validated the local and test Compose configs.
+My latest local check passed the production frontend build, type checking, 33 frontend tests, 16 backend integration tests, 6 AI-service tests, and 6 Chromium tests. ESLint reported two warnings. I ran the integration and browser checks with disposable PostgreSQL and a Redis-compatible server. I also validated the local and test Compose configs.
 
 - I run `npm exec vitest run`, `npm run type-check`, `npm run lint`, and `npm run build` from `frontend/`.
 - For [backend integration tests](backend/tests/integration/), I start Postgres and Redis with `docker compose -f docker-compose.test.yml up -d postgres redis`. I set `TEST_DATABASE_URL` for the `teampulse_test` database on local port 5433 using the test Compose credentials, and `TEST_REDIS_URL` for local port 6380. Then I install `requirements-dev.txt` and run `python -m pytest -q` from `backend/`.
