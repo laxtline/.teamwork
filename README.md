@@ -1,15 +1,15 @@
-# TeamPulse
+# .teamwork
 
-TeamPulse is a shared task board for small teams. You can create a project, assign
-tasks and follow work from Backlog to Done. When a card moves, anyone else with the
-same board open sees the change without reloading the page.
+A shared Kanban board for small teams. Create a project, assign tasks and move cards
+from Backlog to Done. Anyone viewing the same board sees changes without refreshing.
+
+The app and screenshots use the original name, **TeamPulse**.
 
 ## Why I built this
 
-I wanted to understand what really happens after a button in React sends a request.
-A shared board gave me a reason to follow the whole path in one app, from signing in
-and checking permissions to saving a change in Postgres and showing it in another
-browser.
+I wanted to see how a change in one browser reaches another. Moving a card gave me
+a way to follow a task update from React through FastAPI and PostgreSQL, then back
+to the other team members through WebSockets.
 
 ## Live demo
 
@@ -23,12 +23,12 @@ tests the database and Redis connections.
 
 ## Deployment
 
-The hosted version is split across four services:
+The hosted version uses the following services.
 
 - **Frontend (Vercel):** deploy the `frontend/` folder as a Next.js app. Set `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL`, `NEXTAUTH_URL`, `NEXTAUTH_SECRET`, `BACKEND_INTERNAL_URL` and `FRONTEND_URL` in the Vercel project before building. Add the OAuth client values if Google or GitHub login is enabled.
 - **Backend (Render):** deploy `backend/` as a Docker service using `backend/Dockerfile.prod`. Run `python -m alembic upgrade head` against the production database before the first start or after new migrations. Set `DATABASE_URL`, `REDIS_URL`, `SECRET_KEY`, `FRONTEND_URL`, `CORS_ORIGINS`, `AI_SERVICE_URL` and `AI_SERVICE_SECRET`; the health check path is `/health/ready`.
 - **AI service (Render):** deploy `ai-service/` as a separate Docker service using `ai-service/Dockerfile.prod`. Set `GROQ_API_KEY`, `GROQ_MODEL` and the same `AI_SERVICE_SECRET` as the backend. Its health check path is `/health`. If the Groq key is left empty, standup summaries fall back to the rule-based version.
-- **Database and Redis:** hosted PostgreSQL on (Neon and Redis on Upstash). Use their connection URLs for `DATABASE_URL` (with the `postgresql+asyncpg://` scheme) and `REDIS_URL`.
+- **Database and Redis:** Neon hosts PostgreSQL and Upstash hosts Redis. Use their connection URLs for `DATABASE_URL` (with the `postgresql+asyncpg://` scheme) and `REDIS_URL`.
 
 Deploy order: create the Neon database and Upstash Redis first, then deploy the AI
 service and backend on Render, and finally the frontend on Vercel. Make sure
@@ -58,7 +58,7 @@ docker compose --env-file .env.prod -f docker-compose.prod.yml up --build -d
 - Email and password sign-in. Refresh tokens are rotated and only their hashes are stored.
 - Create a team, add existing users by email and assign roles like admin, member or viewer.
 - Projects group tasks; each task can have an assignee, priority, due date and story points.
-- Five-column board with search by title or priority. Cards move by drag and drop or the status menu.
+- Five-column board with a title search and a priority filter. Cards move by drag and drop or the status menu.
 - With the same board open in two sessions, task changes arrive over WebSockets.
 - Task detail page with comments and activity history.
 - Dashboard shows live counts of assigned tasks, including overdue and due soon. Project Analytics shows workload, status counts and delivered points.
@@ -72,7 +72,7 @@ estimate on request. Google and GitHub sign-in need their own provider setup.
 ## Folder structure
 
 ```text
-TeamPulse/
+.teamwork/
 ├── frontend/                    Next.js site
 │   ├── src/                     Web app source
 │   │   ├── app/                 Pages, layouts, styles, and the Auth.js route
@@ -103,7 +103,7 @@ TeamPulse/
 ├── docker-compose.yml           Local stack
 ├── docker-compose.prod.yml      API and AI service production containers
 ├── docker-compose.test.yml      Disposable test stack
-└── .env.example                 Local environment template
+└── .env.demo                    Local environment template
 ```
 
 Generated folders are not shown. Git ignores `node_modules/`, `.next/`, `__pycache__/`,
@@ -111,7 +111,7 @@ Generated folders are not shown. Git ignores `node_modules/`, `.next/`, `__pycac
 
 ## Environment variables
 
-The root [`.env.example`](.env.example) is for Compose. Separate examples exist for the
+For local development, copy [`.env.demo`](.env.demo) to `.env` in the repository root and set your own passwords and secrets. Separate examples exist for the
 [backend](backend/.env.example) and [AI service](ai-service/.env.example). For a normal
 Compose run, keep the default host ports because the frontend and API origins in
 `docker-compose.yml` are wired to those addresses.
