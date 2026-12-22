@@ -13,7 +13,7 @@ browser.
 
 ## Live demo
 
-[Open the hosted demo](https://team-pulse-lilac.vercel.app/login) · [Demo login](#demo-login-credentials) · [Run locally](#how-to-run-locally) · [Screenshots](#screenshots)
+[Open the hosted demo](https://team-pulse-lilac.vercel.app/login) · [Demo login](#demo-login-credentials) · [Screenshots](#screenshots)
 
 The web app runs on Vercel and the two APIs run on Render. Render's free tier sleeps
 after a quiet period, so the login page wakes it automatically and the first sign-in
@@ -87,48 +87,6 @@ TeamPulse/
 
 Generated folders are not shown. Git ignores `node_modules/`, `.next/`, `__pycache__/`,
 `.venv/` and `venv/`.
-
-## How to run locally
-
-Docker is the quickest way. Install Git and Docker Desktop with Docker Compose, then
-start Docker. Compose installs the Python and Node dependencies while building the
-images.
-
-1. Clone the repo and open it.
-
-   ```bash
-   git clone https://github.com/laxtline/.teamwork.git
-   cd .teamwork
-   ```
-
-2. Copy `.env.example` to `.env`. On Windows PowerShell use `Copy-Item .env.example .env`;
-   on macOS or Linux use `cp .env.example .env`. Set `POSTGRES_PASSWORD` for the local
-   database, and use two different random strings for `SECRET_KEY` and `NEXTAUTH_SECRET`.
-   Leave `GROQ_API_KEY` empty to try the rule-based summary first. If you already have a
-   `.env`, keep it and pass a separate file with `docker compose --env-file .env.local`.
-
-3. Build and start the services. The backend runs Alembic migrations before it starts.
-
-   ```bash
-   docker compose up --build
-   ```
-
-4. Open [http://localhost:3000](http://localhost:3000) and register a test account.
-   Check the API at [http://localhost:8000/health/ready](http://localhost:8000/health/ready)
-   and the AI service at [http://localhost:8001/health](http://localhost:8001/health).
-
-To start with sample data, run
-`docker compose run --rm --no-deps backend python scripts/seed.py` after startup.
-Use the seed script only with a disposable local database.
-
-For a native setup you need Node.js 24, Python 3.12, PostgreSQL and Redis. Install web
-dependencies with `npm ci` in `frontend/`. In a Python virtual environment install
-`backend/requirements.txt` and, for the optional AI service, `ai-service/requirements.txt`.
-The Python services read `.env` from their working directory, and the web app uses
-`frontend/.env.local`. Run `python -m alembic upgrade head` and
-`python -m uvicorn app.main:app --port 8000` from `backend/`, `npm run dev` from
-`frontend/`, and `python -m uvicorn main:app --port 8001` from `ai-service/`. Set
-`AI_SERVICE_URL` to the AI service address when running it separately.
 
 ## Environment variables
 
