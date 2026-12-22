@@ -28,7 +28,7 @@ The hosted version is split across four services:
 - **Frontend (Vercel):** deploy the `frontend/` folder as a Next.js app. Set `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL`, `NEXTAUTH_URL`, `NEXTAUTH_SECRET`, `BACKEND_INTERNAL_URL` and `FRONTEND_URL` in the Vercel project before building. Add the OAuth client values if Google or GitHub login is enabled.
 - **Backend (Render):** deploy `backend/` as a Docker service using `backend/Dockerfile.prod`. Run `python -m alembic upgrade head` against the production database before the first start or after new migrations. Set `DATABASE_URL`, `REDIS_URL`, `SECRET_KEY`, `FRONTEND_URL`, `CORS_ORIGINS`, `AI_SERVICE_URL` and `AI_SERVICE_SECRET`; the health check path is `/health/ready`.
 - **AI service (Render):** deploy `ai-service/` as a separate Docker service using `ai-service/Dockerfile.prod`. Set `GROQ_API_KEY`, `GROQ_MODEL` and the same `AI_SERVICE_SECRET` as the backend. Its health check path is `/health`. If the Groq key is left empty, standup summaries fall back to the rule-based version.
-- **Database and Redis:** hosted PostgreSQL on Neon and Redis on Upstash. Use their connection URLs for `DATABASE_URL` (with the `postgresql+asyncpg://` scheme) and `REDIS_URL`.
+- **Database and Redis:** hosted PostgreSQL on (Neon and Redis on Upstash). Use their connection URLs for `DATABASE_URL` (with the `postgresql+asyncpg://` scheme) and `REDIS_URL`.
 
 Deploy order: create the Neon database and Upstash Redis first, then deploy the AI
 service and backend on Render, and finally the frontend on Vercel. Make sure
